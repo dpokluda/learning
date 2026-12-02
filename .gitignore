@@ -28,10 +28,22 @@ mlruns/
 *.ckpt
 *.onnx
 
+# --- .NET / C# ---
+[Bb]in/
+[Oo]bj/
+TestResults/
+*.user
+*.suo
+
+# --- Rust / Cargo ---
+target/
+
 # --- Editors / IDEs ---
 # VSCode
 .vscode/
-# PyCharm
+# Visual Studio
+.vs/
+# JetBrains / PyCharm / RustRover
 .idea/
 
 # --- OS ---
