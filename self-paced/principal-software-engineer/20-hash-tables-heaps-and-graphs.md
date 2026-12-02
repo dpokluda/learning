@@ -22,9 +22,9 @@ Buckets[]        Entries[] (Contiguous in .NET Dictionary)  Slots[] (All keys/va
 +-------+        +-----+-------+-------+------+             +-------+-------+-------+-------+-------+-------+
 |   0   | -----> |Idx 0| Key A | Val 1 |Next=2|             |Idx 0  |Idx 1  |Idx 2  |Idx 3  |Idx 4  |Idx 5  |
 +-------+        +-----+-------+-------+------+             |EMPTY  |Key A  |[TOMB] |Key B  |Key C  |EMPTY  |
-|   1   | (nil)  |Idx 1| Key D | Val 4 |Next=-1             |       |(h=1)  |(del!) |(h=1!) |(h=3)  |       |
+|   1   | -----> |Idx 1| Key D | Val 4 |Next=-1             |       |(h=1)  |(del!) |(h=1!) |(h=3)  |       |
 +-------+        +-----+-------+-------+------+             +-------+-------+-------+-------+-------+-------+
-|   2   | -----> |Idx 2| Key B | Val 2 |Next=-1                      \____________________/
+|   2   | (nil)  |Idx 2| Key B | Val 2 |Next=-1                      \____________________/
 +-------+        +-----+-------+-------+------+                 Lookup(Key B): h(Key B)=1 -> probes 1, skips
                                                                 Tombstone at 2, finds Key B at 3!
 ```

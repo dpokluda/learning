@@ -4,10 +4,15 @@ Exactness is expensive.
 If a service needs to check whether a 64-byte string key exists in a set of 1 billion keys, storing those 1 billion keys in an exact `HashSet<string>` requires over 64 GB of RAM (plus object header and bucket pointer overhead).
 If you need to track the request frequency of every unique IPv6 address or URL across a stream of 10 billion events per hour to detect heavy hitters, an exact `Dictionary<string, long>` will exhaust server memory in minutes.
 And if you need to count the number of unique devices (`COUNT(DISTINCT DeviceId)`) that connected across 50 regions today, shipping raw sets of hundreds of millions of IDs across the network to intersect them is prohibitively slow.
+Likewise, if a service records 1 billion request latency measurements per day across 1,000 servers, storing and sorting every raw observation just to compute global `p95` and `p99` tail latencies is far too expensive.
 
 At Principal scale, the first question to ask when confronted with a massive state problem is: **"Do we actually need 100% mathematical exactness, or can we trade a tiny, provably bounded error rate (`< 1%`) for a $50\times$ to $1000\times$ reduction in memory?"**
 When the answer is the latter, we reach for **probabilistic data structures (sketches)**.
-This module covers the three essential probabilistic structures in systems engineering: **Bloom Filters** (for set membership), **Count-Min Sketch** (for streaming frequency estimation and heavy hitters), and **HyperLogLog** (for streaming cardinality estimation).
+This module covers the four essential probabilistic structures in systems engineering, which form a clean progression across four distinct questions:
+- **Bloom Filter $\to$ membership**: *"Have I probably seen $X$ before?"* (compresses set membership into bits)
+- **Count-Min Sketch $\to$ frequency**: *"Approximately how many times have I seen $X$?"* (compresses per-key counts into rows of counters)
+- **HyperLogLog $\to$ cardinality**: *"Approximately how many distinct values have I seen?"* (compresses distinct-count evidence into leading-zero registers)
+- **`t-digest` $\to$ distribution**: *"How are observed values distributed, and what are `p50`, `p95`, and `p99`?"* (compresses the shape of a numeric distribution into weighted centroids)
 
 > **Prerequisite:** [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md) (specifically SSTable read paths) and [Module 08: Data Partitioning and Hashing Schemes](./08-data-partitioning-and-hashing-schemes.md).
 
@@ -44,65 +49,43 @@ Bit Array: | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 0 |
     All 3 bits are 1 (set by "Atlas" and "Quorum") -> FALSE POSITIVE ("Maybe in set")
 ```
 
-### Mechanics and the Kirsch-Mitzenmacher Optimization
+### Mechanics and Sizing Intuition
 
-An empty Bloom filter consists of a bit array of $m$ bits, all initialized to `0`, and $k$ independent uniform hash functions $h_1, h_2, \dots, h_k$, each mapping an input key to a bit position in $\{0, 1, \dots, m - 1\}$:
-- **To `Add(item)`**: Compute the $k$ bit positions $h_1(\text{item}), \dots, h_k(\text{item})$ and set all $k$ bits to `1`.
-- **To `MightContain(item)`**: Compute the same $k$ bit positions. If **any** of the $k$ bits is `0`, return `false` (*definitely absent*). If **all** $k$ bits are `1`, return `true` (*possibly present*).
+A standard Bloom filter consists of **one shared bit array** of $m$ bits, all initialized to `0`, and $k$ hash functions $h_1, h_2, \dots, h_k$, each mapping an input key to a bit position in $\{0, 1, \dots, m - 1\}$:
+- **To `Add(item)`**: Compute the $k$ bit positions $h_1(\text{item}), \dots, h_k(\text{item})$ in that bit array and set all $k$ bits to `1`.
+- **To `MightContain(item)`**: Compute the same $k$ bit positions. If **any** of the $k$ bits is `0`, return `false` (*definitely absent*). If **all** $k$ bits are `1`, return `true` (*possibly present*, because those bits might have been set by a combination of other keys).
 
-Computing $k = 7$ separate cryptographic or Murmur hashes per lookup would waste CPU cycles.
-In 2006, Adam Kirsch and Michael Mitzenmacher proved a wonderful practical result (**Kirsch-Mitzenmacher Double Hashing**)[^kirsch-mitzenmacher-2006]: you only need to compute **two** independent 64-bit hashes $g_1(x)$ and $g_2(x)$ (or split a single 128-bit MurmurHash3 / xxHash128 output into two 64-bit halves!) and synthesize all $k$ hash positions using linear combination:
+In practice, instead of running $k$ separate hash functions on every lookup, implementations compute **two** hashes $g_1(x)$ and $g_2(x)$ and generate all $k$ bit positions via $h_i(x) = (g_1(x) + i \cdot g_2(x)) \bmod m$ (**double hashing**[^kirsch-mitzenmacher-2006]).
+
+How do you size a Bloom filter for $n$ expected items and a target false-positive rate $p$?
+As you insert more items, more bits flip to `1`; if too many bits are `1`, false positives climb.
+False positives are minimized when exactly **half of the bit array is `1` and half is `0`**, which gives two compact sizing formulas[^bloom-1970]:
 
 $$
-h_i(x) = \bigl(g_1(x) + i \cdot g_2(x)\bigr) \bmod m \qquad \text{for } i = 0, 1, \dots, k - 1
+\frac{m}{n} = -\frac{\ln p}{(\ln 2)^2} \approx -1.44 \log_2(p) \text{ bits per key}, \qquad k = \frac{m}{n} \ln 2 \approx 0.693 \cdot \frac{m}{n} \text{ hashes}
 $$
 
-This produces the exact same asymptotic false-positive rate as $k$ completely independent hash functions at a fraction of the CPU cost.
+For system design interviews, memorize one rule of thumb:
+- **1% false-positive rate (`p = 0.01`)**: requires **~10 bits per key** ($9.6$) and **$k = 7$ hash functions**.
+- For **1 billion keys**, an exact 64-byte string set takes `> 64 GB`; a 1% Bloom filter takes $10^9 \times 10\text{ bits} = \mathbf{1.25\text{ GB}}$ **of RAM**, regardless of whether each key is 8 bytes or 8 kilobytes!
+- **0.1% false-positive rate (`p = 0.001`)**: add ~4.8 more bits per key (**~14.4 bits/key**, $k = 10$).
 
-### Deriving the False-Positive Rate and Optimal Sizing Formulas
-
-In a Principal design review, you should be able to derive and apply the sizing math of a Bloom filter in thirty seconds[^bloom-1970]:
-1. When we insert 1 element with 1 hash function into an $m$-bit array, the probability that a specific bit is *not* set to `1` is $1 - \frac{1}{m}$.
-2. With $k$ hash functions and $n$ inserted elements ($kn$ total bit-setting operations), the probability that a specific bit is **still `0`** after all $n$ insertions is:
-   $$
-   P(\text{bit is } 0) = \left(1 - \frac{1}{m}\right)^{kn} \approx e^{-kn/m}
-   $$
-   (using the standard calculus identity $\lim_{m \to \infty} (1 - 1/m)^{-m} = e$).
-3. Therefore, the probability that a specific bit is `1` is $1 - e^{-kn/m}$. For a non-existent query element to trigger a **false positive**, *all $k$* of its hashed bit positions must independently happen to be `1`:
-   $$
-   p = P(\text{False Positive}) \approx \left(1 - e^{-kn/m}\right)^k
-   $$
-4. Given a memory budget of $m/n$ bits per element, what number of hash functions $k$ minimizes the false positive rate $p$? Taking the derivative of $\ln p$ with respect to $k$ and setting it to zero yields the **optimal number of hash functions**:
-   $$
-   k_{\text{opt}} = \frac{m}{n} \ln 2 \approx 0.693 \cdot \frac{m}{n}
-   $$
-   (At optimal $k$, exactly half of the bits in the array are `1` and half are `0`, maximizing Shannon entropy!)
-5. Substituting $k_{\text{opt}}$ back into the false-positive equation and solving for the required bits per element $m/n$ for a target false-positive rate $p$ gives:
-   $$
-   \frac{m}{n} = -\frac{\ln p}{(\ln 2)^2} \approx -1.44 \log_2(p)
-   $$
-
-Plug in real numbers to build permanent intuition:
-- Want a **1% false-positive rate (`p = 0.01`)**? You need $-1.44 \times \log_2(0.01) \approx \mathbf{9.58\text{ bits per element}}$ (say **10 bits/key**) and $k = 0.693 \times 10 \approx \mathbf{7\text{ hash functions}}$.
-- For **1 billion keys**, an exact 64-byte string set takes `> 64 GB`; a 1% Bloom filter takes $10^9 \times 10\text{ bits} = 1.25\text{ GB}$ of RAM,regardless of whether each key is 8 bytes or 8 kilobytes!
-- Want a **0.1% false-positive rate (`p = 0.001`)**? Add just 4.8 more bits per key ($\approx \mathbf{14.4\text{ bits/key}}$, $k = 10$).
-
-### Why Standard Bloom Filters Cannot Delete (and the Counting / Cuckoo Variants)
+### Why Standard Bloom Filters Cannot Delete
 
 Why can you not delete an item `"Atlas"` from a standard Bloom filter by setting its $k$ bits back to `0`?
 Look back at the diagram above: bit `7` was set to `1` by *both* `"Atlas"` and `"Quorum"`.
-If you clear bit `7` to `0` when deleting `"Atlas"`, a subsequent lookup for `"Quorum"` will see `0` at bit `7` and falsely report that `"Quorum"` is not in the set; **introducing a false negative and breaking the core invariant of the filter!**
+If you clear bit `7` to `0` when deleting `"Atlas"`, a subsequent lookup for `"Quorum"` will see `0` at bit `7` and falsely report that `"Quorum"` is not in the set, **creating a false negative and breaking the core guarantee of the filter!**
 - In LSM-Trees (BigTable, RocksDB, Cassandra), this is a non-issue because **SSTables are immutable**: you never delete from an SSTable's Bloom filter; when compaction writes a new merged SSTable, it builds a brand-new Bloom filter from scratch.
-- When you genuinely need a mutable in-memory filter that supports deletes, use either a **Counting Bloom Filter** (replacing each 1-bit slot with a 4-bit saturating counter that increments on `Add` and decrements on `Remove`, costing $4\times$ memory) or a **Cuckoo Filter** (storing compact $f$-bit fingerprints in a cuckoo hash table, supporting fast lookups, deletions, and lower space overhead at low false-positive rates)[^cuckoo-2014].
+- If a mutable in-memory filter must support deletes, use a **Counting Bloom Filter** (replacing each 1-bit slot with a small 4-bit counter that increments on `Add` and decrements on `Remove`, costing $4\times$ memory).
 
 ---
 
 ## 2. Count-Min Sketch: streaming frequencies in fixed memory
 
-A Bloom filter answers a boolean question: *"Have I seen `x` before?"* (`0` or `1`).
-What if you need to answer a counting question over an unbounded stream of billions of events: *"Approximately how many times has item `x` appeared in the stream (`EstimateCount(x)`), and which items are the heavy hitters exceeding 1% of total traffic?"*
+A Bloom filter answers a boolean membership question: *"Have I probably seen `x` before?"* using a bit array (`0` or `1`).
+What if you need to answer a frequency question over an unbounded stream of billions of events: *"Approximately how many times has item `x` appeared in the stream (`EstimateCount(x)`), and which items are the heavy hitters exceeding 1% of total traffic?"*
 
-Introduced by Graham Cormode and S. Muthukrishnan in 2005, the **Count-Min Sketch (CMS)** generalizes the Bloom filter from a 1D bit array into a **2D integer matrix of depth $d$ rows and width $w$ columns**, initialized to all zeros[^cms-2005]:
+Introduced by Graham Cormode and S. Muthukrishnan in 2005, the **Count-Min Sketch (CMS)** replaces single bits with integer counters and organizes them into a **2D matrix of depth $d$ rows and width $w$ columns**, initialized to all zeros[^cms-2005]:
 
 ```
 Count-Min Sketch: depth d = 3 hash functions (h1, h2, h3), width w = 8 counters per row
@@ -132,73 +115,162 @@ Each row $r \in \{0, \dots, d - 1\}$ has its own independent hash function $h_r 
 
 Why do we take the **minimum** across all $d$ rows?
 Because every increment is positive, hash collisions with other keys in row $r$ can only **increase** `table[r, h_r(item)]` above the true frequency $f(\text{item})$; a counter can **never** be smaller than $f(\text{item})$.
-Therefore, every row provides an upper bound $\text{table}[r, h_r(\text{item})] \ge f(\text{item})$, and the **smallest** of those $d$ upper bounds is the tightest, least-collided estimate of the true count!
+Therefore, every row is an upper bound ($\ge f(\text{item})$), and the **smallest** of those $d$ rows is the tightest, least-collided estimate (**zero underestimation**)!
 
-How do you choose the width $w$ and depth $d$ for a desired accuracy?
-Suppose the stream has total event count $N = \sum_{x} f(x)$, and you want the overestimation error to be at most $\varepsilon N$ with probability at least $1 - \delta$[^cms-2005]:
+How do width $w$ and depth $d$ control accuracy?
+- **Width $w$ (columns)** spreads keys across more buckets in each row, reducing the size of collision overcounts ($w = \lceil e / \varepsilon \rceil$ bounds overestimation to $\le \varepsilon N$ of total stream volume $N$).
+- **Depth $d$ (rows)** adds independent hash functions, exponentially reducing the chance that an item collides with a heavy hitter in *every* row ($d = \lceil \ln(1 / \delta) \rceil$).
+- In practice, a matrix of just **`w ≈ 2,700` columns $\times$ `d = 7` rows takes `~150 KB` of fixed memory** (`< 0.1%` error at `99.9%` confidence), whether the stream has 1 million or 100 billion events!
 
-$$
-w = \left\lceil \frac{e}{\varepsilon} \right\rceil \approx \frac{2.718}{\varepsilon}, \qquad d = \left\lceil \ln\left(\frac{1}{\delta}\right) \right\rceil
-$$
-
-Then with probability $\ge 1 - \delta$, the estimate $\hat{f}(x)$ satisfies:
-
-$$
-f(x) \le \hat{f}(x) \le f(x) + \varepsilon N
-$$
-
-Look at how tiny that matrix is: to guarantee that no item's count is overestimated by more than **0.1% of total stream volume ($\varepsilon = 0.001$)** with **99.9% confidence ($\delta = 0.001$)**, you need only $w = \lceil 2.718 / 0.001 \rceil = 2{,}719$ columns and $d = \lceil \ln(1000) \rceil = 7$ rows; just **$2{,}719 \times 7 \times 8\text{ bytes} \approx 152\text{ KB}$ of memory**, whether your stream has 1 million or 100 billion events!
-Furthermore, because Count-Min Sketch is a linear sketch, **two sketches with identical `(d, w)` and hash seeds from different servers can be merged simply by adding their matrices element-wise** (`merged[r, c] = nodeA[r, c] + nodeB[r, c]`).
-To maintain the **Top-$K$ Heavy Hitters** in real time, you pair a Count-Min Sketch with a small **Min-Heap of size $K$** (Module 20): whenever `Increment(item)` returns an estimated frequency greater than the smallest item at the root of the Min-Heap, you update or insert `item` in the Min-Heap.
+Two properties make Count-Min Sketch a staple in distributed systems interviews:
+- **Distributed merging**: Two sketches with identical `(d, w)` and hash seeds from different servers merge simply by **adding their matrices element-wise** (`merged[r, c] = nodeA[r, c] + nodeB[r, c]`).
+- **Tracking Top-$K$ Heavy Hitters**: Pair a Count-Min Sketch with a small **Min-Heap of size $K$** (Module 20). Whenever `Increment(item)` returns an estimated count greater than the smallest item at the root of the Min-Heap, update or insert `item` in the Min-Heap.
 
 ---
 
 ## 3. HyperLogLog and streaming quantiles
 
-Rounding out the probabilistic toolkit are two structures for cardinality and latency distribution:
+Rounding out the probabilistic toolkit are two structures that compress **cardinality** (`HyperLogLog`) and **numeric distributions** (`t-digest`).
 
 ### HyperLogLog (HLL) for Cardinality Estimation (`COUNT(DISTINCT)`)
 
 Suppose you want to know how many *distinct* devices connected to Atlas today, where the same device might send 500 heartbeats.
-A Count-Min Sketch counts total frequency per item; a Bloom filter tests membership; neither tells you the number of unique items without either storing every item or pre-knowing $n$.
-Invented by Philippe Flajolet et al. (2007) and built natively into Redis (`PFADD / PFCOUNT`), BigQuery, and PostgreSQL, **HyperLogLog** estimates the cardinality of a set of billions of items using **1.5 KB to 16 KB of memory**[^hll-2007].
+A Bloom filter tests whether a specific device was seen (`membership`), and a Count-Min Sketch counts how many heartbeats a specific device sent (`frequency`), but neither tells you the total number of *unique* devices without storing every key.
+Built natively into Redis (`PFADD / PFCOUNT`), BigQuery, and PostgreSQL, **HyperLogLog** estimates the distinct cardinality of billions of items using **1.5 KB to 12 KB of memory**[^hll-2007].
 
-The intuition behind HyperLogLog is coin flipping:
-If you hash every incoming item to a uniform 64-bit binary integer, half of all unique hashes start with `0...`, a quarter start with `00...`, an eighth start with `000...`, and only $1 \text{ in } 2^\rho$ unique hashes start with $\rho - 1$ leading zeros followed by a `1`.
-Therefore, if the longest run of leading zeros you have observed across the stream is $\rho_{\max} = 20$, a naive estimate of the number of unique items seen is $2^{20} \approx 1\text{ million}$!
-Because a single lucky hash could skew $\rho_{\max}$, HyperLogLog uses **stochastic averaging**: it uses the first $b$ bits of the 64-bit hash (for example, $b = 14$, giving $m = 2^{14} = 16{,}384$ buckets/registers of 6 bits each = **12 KB total**) to select a register $j \in [0, m-1]$, counts the position $\rho$ of the first `1`-bit in the remaining $64 - b$ bits of the hash, and updates `register[j] = max(register[j], rho)`.
-Taking the bias-corrected **harmonic mean** across all $m$ registers (`alpha_m * m^2 / sum(2^(-register[j]))`) suppresses outlier hashes and yields a standard error of $\approx \frac{1.04}{\sqrt{m}}$ (**0.81% error in 12 KB of RAM**).
-Like Count-Min Sketch, two HLL sketches from different regions merge losslessly by taking the element-wise maximum of their `16,384` registers!
+The core intuition is coin flipping on uniform binary hashes:
+If you hash every incoming item $X$ to a uniform 64-bit integer, half of all unique hashes start with `1...`, a quarter start with `01...`, an eighth start with `001...`, and only $1 \text{ in } 2^Y$ unique hashes start with $Y$ leading zeros.
+Therefore, if the longest run of leading zeros you have seen is $Y = 20$, you have likely seen on the order of $2^{20} \approx 1\text{ million}$ distinct items.
 
-### Streaming Quantiles (`t-digest`)
+However, relying on **one single global maximum $Y$** is far too noisy: a single lucky hash on your third item could start with 20 zeros and make the estimate jump to 1 million immediately.
+HyperLogLog fixes this by keeping an array of $m = 2^b$ registers (for example, $b = 10$ gives $m = 2^{10} = 1{,}024$ registers; $b = 14$ gives $16{,}384$ registers in **12 KB of RAM**):
 
-Never compute a cluster-wide `p99` latency by averaging the `p99` latencies of 50 individual servers (averaging percentiles is mathematically invalid when traffic across servers is uneven or multi-modal).
-Instead, each server maintains a compact streaming quantile sketch such as Ted Dunning's **`t-digest`** (which clusters sorted sample centroids tightly near the extreme tails `q = 0.01` and `q = 0.99` and coarsely near the median `q = 0.50` in a few kilobytes) or a **Histogram of Exponential Buckets**, which can be merged across all 50 servers to compute the true global `p99` and `p99.9`.
+1. **One incoming item updates only ONE register (do NOT slice one hash into $m$ pieces).**
+   Each item's hash is split into two parts:
+   - The **first $b$ bits** select **one register index** $j \in [0, m - 1]$.
+   - The **remaining bits** are scanned to count the leading-zero run $\rho$, and only register $j$ is updated with the largest run it has seen: `M[j] = max(M[j], rho)`.
+2. **Estimating `COUNT(DISTINCT)` combines ALL registers (do NOT take the max across registers).**
+   Taking `max(M[j])` across all registers would collapse us right back to one noisy outlier.
+   Instead, each register tracks the longest leading-zero run for its $1/m$ slice of the stream, and HyperLogLog statistically combines **all $m$ registers** (using a harmonic mean that dampens outliers) to achieve `< 1%` error in 12 KB.
+   To merge two HLL sketches from different servers, simply take the element-wise maximum of each register (`merged[j] = max(nodeA[j], nodeB[j])`).
 
-| Probabilistic structure | Question it answers | Error type | Typical memory footprint | Mergeable across nodes? |
-| --- | --- | --- | --- | --- |
-| **Bloom Filter** | "Is key `x` in the set?" | False positives (`p`), **zero false negatives** | ~1.2 bytes (9.6 bits) per element for `p = 1%` | Yes (bitwise `OR` if same `m, k, seeds`) |
-| **Count-Min Sketch** | "How many times did `x` occur?" | **Overestimation only** ($\le \varepsilon N$ w.p. $1-\delta$), zero underestimation | Fixed `100 KB - 1 MB` independent of key count | Yes (element-wise matrix addition `+`) |
-| **HyperLogLog (HLL)** | "How many unique items were seen?" | Symmetric relative error ($\approx 1.04 / \sqrt{m}$) | Fixed `1.5 KB - 12 KB` for billions of items | Yes (element-wise register `max`) |
-| **`t-digest`** | "What is the `p99` / `p99.9` value?" | High precision at tails (`q -> 0` or `1`), approximate at median | Fixed `2 KB - 10 KB` per metric stream | Yes (centroid merge) |
+```
+HyperLogLog: b = 10 bits -> m = 2^10 = 1,024 registers (M[0] .. M[1023])
+
+Incoming item X1:
+  hash(X1) =  0110101011 | 000011010110...
+              \________/   \_____________/
+               first 10b    remaining bits:
+               j = 427      leading-zero run rho = 5
+
+  Update ONLY register 427:  M[427] = max(M[427], 5)
+
+Subsequent items each route to one register:
+  X2 -> j = 93,  rho = 8  ==>  M[93]  = max(old, 8)
+  X3 -> j = 427, rho = 3  ==>  M[427] = max(5, 3) = 5 (unchanged)
+
+Registers:  M[0]=6 | M[1]=4 | ... | M[93]=8 | ... | M[427]=5 | ... | M[1023]=5
+                                        |
+                                        v
+Query COUNT(DISTINCT): statistically combine ALL 1,024 registers (harmonic mean, NOT max!)
+```
+
+### Streaming Quantiles (`t-digest`) for Distribution Estimation
+
+Why can we not monitor service latency using simple averages?
+If 99 requests take `10 ms` and 1 request takes `5,000 ms`, the average is `~60 ms`, hiding the fact that `p99` is `5 seconds`.
+To measure user experience, we need **quantiles (percentiles)** such as `p50`, `p95`, and `p99` (the value below which $50\%$, $95\%$, or $99\%$ of observations fall).
+Storing and sorting billions of raw latencies per day is too expensive, and **averaging the `p99` values of 50 servers is mathematically invalid**.
+
+Instead, each server maintains a **`t-digest`**[^tdigest-2019]: a compact (`2 KB - 10 KB`) streaming sketch that summarizes a numeric distribution and merges cleanly across servers.
+
+#### 1. What a `t-digest` stores: `(mean, count)` centroids, not fixed buckets
+
+Unlike a fixed-bucket histogram (`0-10 ms`, `10-20 ms`), a `t-digest` stores a sorted array of adaptive clusters called **centroids**:
+
+$$
+C_i = (\text{mean}_i,\, \text{count}_i)
+$$
+
+- **The `mean` is a moving average, not a fixed center**: Every time a new latency $x$ is merged into $C_i$, its `mean` is recalculated as a weighted average ($\frac{\text{mean}_i \times \text{count}_i + x}{\text{count}_i + 1}$) and its `count` increments by `1`.
+- **No `[min, max]` range or width is stored**: Once ten measurements (`27..34 ms`) are merged into `(mean = 30 ms, count = 10)`, the digest no longer knows the original individual values or their min/max width.
+
+#### 2. Unequal compression: large centroids in the middle, tiny centroids at the tails
+
+A `t-digest` does not compress the distribution evenly:
+- Around the middle (`p50`), where distinguishing `20.1 ms` from `20.2 ms` does not matter, a single centroid is allowed to hold a **large percentage** of total observations $N$ (hundreds or thousands of measurements).
+- Near the tails (`p99`, `p99.9`), where distinguishing `200 ms` from `700 ms` is critical, the maximum allowed count per centroid shrinks toward **1 observation** so tail latency stays sharp.
+
+```
+t-digest unequal centroid sizing across the distribution:
+
+  p0 (Min)                            p50 (Median)                        p99.9+ (Max)
+  |-----------------------------------------|-----------------------------------------|
+   [tiny] [small]    [   LARGE   ]   [  VERY LARGE  ]   [   LARGE   ]    [small] [tiny]
+   count: 1..5       count: 100s      count: 1,000s      count: 100s     count: 1..5
+  (high precision)                 (aggressive compression)             (high precision)
+```
+
+#### 3. How `Add(x)` works and why memory stays bounded
+
+When a new latency $x$ arrives, `t-digest` looks at the closest centroid $C_i = (\text{mean}_i, \text{count}_i)$ in the sorted array:
+- **If $C_i$ is below the size limit for its position in the distribution**, $x$ is merged into $C_i$ (updating its weighted average `mean` and incrementing `count`).
+- **If $C_i$ is already full**, `t-digest` inserts a new centroid `(mean = x, count = 1)` right next to $C_i$ in the sorted array.
+  - *What if $x$ equals $C_i.\text{mean}$ (e.g., `20.3 ms` arrives when `(20.3 ms, 10)` is already full)?* Because centroids live in a **sorted array** rather than a hash table keyed by `mean`, two adjacent centroids can have the exact same mean: `(20.3 ms, 10)` followed by `(20.3 ms, 1)`.
+  - *Why doesn't creating new centroids exceed `100%` or make memory grow forever?* The percentage limit at a position (say `10%` of total count $N$ near the middle) is only a **ceiling** for one centroid, and it is evaluated dynamically against the current total $N$:
+    1. When total $N = 100$ and a full centroid `(20.3 ms, count = 10)` (`10%`) cannot absorb the 101st item, inserting `(20.5 ms, count = 1)` brings total $N$ to `101`. The old centroid's share drops to `10/101` (`9.9%`), the new centroid is `1/101` (`1%`), and all counts still sum to `100%`.
+    2. Once more items arrive and total $N$ reaches `150`, a `10%` ceiling allows **15 items** per middle centroid. Now those two adjacent centroids (`10` and `1`) have combined count `11 <= 15`, so they **merge back together** into a single centroid (`count = 11`), keeping the array bounded at roughly `100-200` centroids (`2-10 KB`).
+
+#### 4. How `t-digest` answers quantile (`p75`, `p99`) and CDF ($P(\text{latency} \le X)$) queries
+
+Suppose $N = 1{,}000$ latency measurements are summarized in six sorted centroids:
+
+| Centroid | $\text{mean}_i$ | $\text{count}_i$ | Cumulative count ($\sum_{j=1}^{i} \text{count}_j$) |
+| --- | ---: | ---: | ---: |
+| `C1` | `10 ms` | `100` | `100` |
+| `C2` | `20 ms` | `200` | `300` |
+| `C3` | `30 ms` | `300` | `600` |
+| `C4` | `40 ms` | `200` | `800` |
+| `C5` | `60 ms` | `150` | `950` |
+| `C6` | `150 ms` | `50` | `1,000` |
+
+- **To find a quantile like `p75` ($q = 0.75$)**: Compute the target rank $0.75 \times 1{,}000 = 750$, walk the centroids until the cumulative count crosses `750` (between `C3` at `30 ms` and `C4` at `40 ms`), and **interpolate between those two neighboring centroid means** (`p75 ≈ 37 ms`).
+- **To find $P(\text{latency} \le X)$ (the CDF)**: Sum the counts of centroids at or below $X$ and divide by total count $N$:
+  $$
+  P(\text{latency} \le 30\text{ ms}) \approx \frac{100 + 200 + 300}{1{,}000} = 0.60 \text{ (or } \approx 0.80 \text{ if including up to the boundary)}
+  $$
+- **To merge across servers**: Combine the servers' centroid arrays in sorted order and merge adjacent centroids that fit within the percentage limit for the combined total $N$.
+
+### Mental Model Cheat Sheet and Comparison
+
+When choosing or reviewing a probabilistic structure, anchor on the single word that describes **what it compresses** and **how it queries**:
+
+| Probabilistic structure | Core meaning | What it stores | How it queries | Error type | Typical memory footprint | Mergeable across nodes? |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Bloom Filter** | **Membership** | 1 bit array of $m$ bits set at $k$ hash positions | Are **all $k$ bits** equal to `1`? (`0` $\to$ definitely absent) | False positives (`p`), **zero false negatives** | ~1.2 bytes (9.6 bits) per element for `p = 1%` | Yes (bitwise `OR` if same `m, k, seeds`) |
+| **Count-Min Sketch** | **Frequency** | $d$ rows $\times w$ columns of integer counters ($1$ hash per row) | $\min_{r} \text{table}[r, h_r(x)]$ across all $d$ rows | **Overestimation only** ($\le \varepsilon N$ w.p. $1-\delta$), zero underestimation | Fixed `100 KB - 1 MB` independent of key count | Yes (element-wise matrix addition `+`) |
+| **HyperLogLog (HLL)** | **Cardinality** | $m = 2^b$ registers; 1 item updates 1 register with max leading-zero run $\rho$ | Bias-corrected **harmonic mean** across all $m$ registers (not `max`!) | Symmetric relative error ($\approx 1.04 / \sqrt{m}$) | Fixed `1.5 KB - 12 KB` for billions of items | Yes (element-wise register `max`) |
+| **`t-digest`** | **Distribution** | Ordered adaptive centroids $C_i = (\text{mean}_i, \text{count}_i)$, tiny at tails | Accumulate counts to target rank $q N$ and **interpolate between centroid means** | High precision at tails (`q -> 0` or `1`), coarser near median | Fixed `2 KB - 10 KB` per metric stream | Yes (centroid merge) |
 
 ---
 
 ## 4. Probabilistic structures in the Atlas platform
 
-In **Atlas**, all three sketches protect the hot path from memory exhaustion and unnecessary I/O:
+In **Atlas**, all four sketches protect the hot path from memory exhaustion and unnecessary I/O:
 - **Bloom Filters for SSTables and Cache Penetration Shielding**: Every immutable telemetry SSTable on disk has a 10-bit-per-key Bloom filter (`~1%` FP rate) pinned in RAM. In addition, the public Device Provisioning API maintains a regional Bloom filter of all valid registered `DeviceSerialNumber` values in memory at the API Gateway. When a misconfigured or malicious device floods the gateway with requests for non-existent serial numbers (a **cache penetration attack**, Module 11), the gateway's Bloom filter rejects 99% of non-existent IDs in 50 nanoseconds without touching Redis or PostgreSQL.
 - **Count-Min Sketch + Min-Heap for Hot-Tenant Detection**: Every regional ingestion router feeds incoming `(TenantId, DeviceId)` keys into a rotating 1-minute Count-Min Sketch ($d = 5, w = 4096$). Whenever a key's estimated rate crosses the single-shard safe threshold, it is promoted into the **Hot-Key Registry**, triggering automatic key salting (Module 08) and per-tenant rate throttling (Module 12).
 - **HyperLogLog for Real-Time Fleet Rollout Dashboards**: To display "Unique Devices Updated in the Last Hour" across 10,000 tenant rollouts without executing `SELECT COUNT(DISTINCT DeviceId)` over billions of rows, stream processors update one 12 KB HyperLogLog register array per rollout and merge them across regions in milliseconds.
+- **`t-digest` for Hierarchical Tail-Latency Aggregation**: Each gateway and storage node aggregates per-minute request latencies into a compact `t-digest` (`~4 KB`). Regional and global observability pipelines merge those centroid sketches (`server -> rack -> region -> global`) to compute accurate fleet-wide `p50`, `p95`, `p99`, and `p99.9` latencies without shipping billions of raw latency events or committing the statistical error of averaging percentiles across nodes.
 
 ---
 
 ## Before you move on
 
-When exact state requires gigabytes of RAM or cross-cluster data shuffling, probabilistic data structures trade a small, mathematically controlled error bound for dramatic memory and latency savings.
-A **Bloom Filter** uses an $m$-bit array and $k$ hash functions (efficiently synthesized via Kirsch-Mitzenmacher double hashing) to answer set membership with **zero false negatives** and false-positive rate $p \approx (1 - e^{-kn/m})^k$, minimized when $k = (m/n) \ln 2$ and $m/n \approx -1.44 \log_2 p$.
-A **Count-Min Sketch** uses a $d \times w$ counter matrix and returns the **minimum** across $d$ hashed rows to estimate item frequencies with **zero underestimation** and bounded overestimation $\le \varepsilon N$ (`w = ceil(e / epsilon), d = ceil(ln(1 / delta))`).
-And **HyperLogLog** tracks maximum leading-zero bit runs across $m = 2^b$ registers to estimate `COUNT(DISTINCT)` cardinality in 12 KB of RAM.
+When exact state requires gigabytes of RAM or cross-cluster data shuffling, probabilistic data structures trade a small, bounded error for massive memory savings:
+- **Bloom Filter (`membership`)**: 1 bit array of $m$ bits and $k$ hashes (~10 bits/key and $k = 7$ for `1%` FP); any `0` means *definitely absent* (**zero false negatives**), all `1`s means *probably present* (false positives).
+- **Count-Min Sketch (`frequency`)**: $d \times w$ counter matrix (`~150 KB` fixed memory); increments 1 counter per row and returns the **minimum** across all $d$ rows (**zero underestimation**, overestimation only).
+- **HyperLogLog (`cardinality`)**: uses the first $b$ hash bits to select **one** of $m = 2^b$ registers, records the max leading-zero run $\rho$ of the remaining bits in that register, and combines **all $m$ registers** (harmonic mean, not `max`) to estimate `COUNT(DISTINCT)` in 12 KB.
+- **`t-digest` (`distribution`)**: compresses numeric streams into sorted `(mean, count)` centroids (moving average, large near `p50`, tiny near `p99`), walking cumulative counts to $q N$ and interpolating between neighboring centroid means.
 
 Before moving to Part III (Cloud Architecture, Networking, Caching, and Resiliency), test your understanding on this changed case: suppose an engineer suggests using a standard Bloom filter as a **deduplication filter** in an Atlas billing pipeline ("Before charging a customer for an event ID, check `if (bloomFilter.MightContain(eventId))`; if `true`, skip billing as a duplicate; if `false`, bill the customer and add `eventId` to the Bloom filter").
 Why is using a Bloom filter in *that* direction a serious bug that will silently under-bill customers on 1% of valid unique events, whereas using a Bloom filter to check *"Should we query the exact deduplication database table to see if `eventId` was already billed?"* is 100% safe and saves 99% of database lookups?
@@ -211,6 +283,6 @@ If you cannot explain how the asymmetry between **False Positives** and **False 
 [^bigtable-2006]: **Tier 1: Fay Chang et al., "Bigtable: A Distributed Storage System for Structured Data" (*ACM OSDI*, 2006, pp. 205–218)**: Use of in-memory Bloom filters on Tablet Servers to avoid disk seeks on SSTables for non-existent rows or columns.
 [^bloom-1970]: **Tier 1: Burton H. Bloom, "Space/Time Trade-offs in Hash Coding with Allowable Errors" (*Communications of the ACM*, Vol. 13, No. 7, 1970, pp. 422–426)**: Original paper introducing the Bloom filter and deriving its space and false-positive equations.
 [^kirsch-mitzenmacher-2006]: **Tier 1: Adam Kirsch and Michael Mitzenmacher, "Less Hashing, Same Performance: Building a Better Bloom Filter" (*ESA*, 2006, pp. 456–467)**: Proof that two hash functions $g_1(x) + i \cdot g_2(x) \bmod m$ suffice to simulate $k$ hash functions without increasing asymptotic false-positive probability.
-[^cuckoo-2014]: **Tier 1: Bin Fan, Dave G. Andersen, Michael Kaminsky, and Michael D. Mitzenmacher, "Cuckoo Filter: Practically Better Than Bloom" (*ACM CoNEXT*, 2014, pp. 75–88)**: Fingerprint-based cuckoo hashing supporting deletions with high space efficiency.
 [^cms-2005]: **Tier 1: Graham Cormode and S. Muthukrishnan, "An Improved Data Stream Summary: The Count-Min Sketch and Its Applications" (*Journal of Algorithms*, Vol. 55, No. 1, 2005, pp. 58–75)**: Formal definition of Count-Min Sketch, `(epsilon, delta)` error bound proofs, and heavy-hitter algorithms.
 [^hll-2007]: **Tier 1: Philippe Flajolet, Éric Fusy, Olivier Gandouet, and Frédéric Meunier, "HyperLogLog: The Analysis of a Near-Optimal Cardinality Estimation Algorithm" (*AofA*, 2007, pp. 127–146)**: Harmonic-mean register cardinality estimator with $1.04/\sqrt{m}$ relative error.
+[^tdigest-2019]: **Tier 1: Ted Dunning and Otmar Ertl, "Computing Extremely Accurate Quantiles Using t-Digests" (arXiv:1902.04023 / *Software Impacts*, 2019)**: Adaptive `(mean, weight)` centroid clustering with non-linear scale functions for accurate tail quantile estimation and distributed mergeability.
