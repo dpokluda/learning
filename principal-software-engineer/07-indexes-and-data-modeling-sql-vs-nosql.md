@@ -100,29 +100,20 @@ In a Wide-Column or Document NoSQL database at scale, you **model the queries fi
 
 ---
 
-## 4. Fowler's enterprise data-source and object-relational patterns
+## 4. Object-relational mapping and persistence boundary patterns
 
-Inside an application service that talks to a database, how should your code organize domain logic and SQL/storage access?
-In *Patterns of Enterprise Application Architecture* (PoEAA), Martin Fowler cataloged the architectural patterns that still govern every modern .NET, Java, and Go service[^fowler-poeaa]:
+Inside a service that talks to a database, keep four practical persistence patterns from Martin Fowler's *Patterns of Enterprise Application Architecture* in mind[^fowler-poeaa]:
 
-### Data Source Architectural Patterns
-
-1. **Table Data Gateway**: A single stateless class that holds all the SQL/storage queries (`Find(id)`, `Insert(...)`, `Update(...)`) for a single database table, returning simple DTOs or record sets. Simple, explicit, and ideal when paired with a Transaction Script.
-2. **Row Data Gateway**: An object that wraps a single database row (`DeviceGateway`), holding the column fields and methods like `.Insert()` and `.Update()` directly on the row instance, but containing **no domain business logic**.
-3. **Active Record**: Combines a Row Data Gateway with domain logic in the same class: the `Device` object holds the database columns, knows how to save/load itself (`device.Save()`), and also implements business methods (`device.EvaluateCompliance()`). Active Record (popularized by Ruby on Rails and simple CRUD models) is fast to build for simple domains, but tightly couples domain testing to the database schema.
-4. **Data Mapper**: Completely separates the in-memory **Domain Model** (`Device` aggregate with pure business logic and zero knowledge of SQL or persistence attributes) from the database schema via an independent Mapper layer (such as Entity Framework Core's `DbContext` mapping configurations or a hand-written repository mapper)[^fowler-poeaa]. When domain rules are rich and tested offline (as in this book), **Data Mapper + Repository** is the gold standard.
-
-### Object-Relational Behavioral and Structural Patterns
-
-When using a Data Mapper or ORM, three behavioral patterns govern correctness and performance within a request scope[^fowler-poeaa]:
-- **Unit of Work**: Tracks every entity loaded, created, modified, or deleted during a business operation and flushes all database changes atomically inside a single database transaction when `.CommitAsync()` (`SaveChangesAsync()` in EF Core) is called.
-- **Identity Map**: Maintains a request-scoped dictionary of `(EntityType, PrimaryKey) -> ObjectInstance` inside the Unit of Work so that if the same database row is queried twice during one request, both callers receive the exact same in-memory object reference; preventing self-conflicting updates within a single request.
-- **Lazy Load**: Replaces an expensive child collection or reference with a virtual proxy or loader stub that only queries the database if the code actually touches the property. *Principal warning:* In high-throughput services, implicit Lazy Loading is an anti-pattern because iterating over 100 parent objects and touching a lazy property triggers 100 sequential synchronous database round trips (**the `N + 1` query problem**). Always prefer explicit eager loading or targeted projection queries.
-
-Finally, when mapping an object-oriented class hierarchy (for example, an abstract `RolloutTarget` with subclasses `DeviceGroupTarget`, `CanaryCohortTarget`, and `SingleDeviceTarget`) to relational tables, Fowler defines three **Inheritance Mapping** layouts[^fowler-poeaa]:
-1. **Single Table Inheritance (Table-Per-Hierarchy / TPH)**: One table holds all subclasses with a `Discriminator` column and nullable columns for subclass-specific fields. **Fastest queries** (zero joins to polymorphic-load), at the cost of nullable columns.
-2. **Class Table Inheritance (Table-Per-Type / TPT)**: One base table holds shared fields, and one table per subclass holds subclass fields joined by primary key. Normalized, but **slowest reads** because loading a polymorphic list requires a multi-table SQL `JOIN`.
-3. **Concrete Table Inheritance (Table-Per-Concrete-Class / TPC)**: Each concrete class gets its own completely independent table duplicating base and derived columns. Fast queries for a single concrete type, but requires `UNION ALL` for polymorphic queries and complicates cross-type foreign keys.
+1. **Active Record / Table Gateway vs Data Mapper + Repository**:
+   - For simple CRUD services with minimal business rules, **Table Data Gateway** (a class holding the SQL queries for a table) or **Active Record** (an entity that maps to a row and saves itself) keeps code direct and minimal.
+   - For complex domain rules, a **Data Mapper + Repository** (such as EF Core mapping configurations or hand-written mappers) keeps the in-memory **Domain Model** pure and testable without database dependencies.
+2. **Unit of Work and Identity Map**:
+   - A **Unit of Work** (`DbContext` in EF Core) tracks all entities modified during a request and flushes them atomically in a single transaction on `SaveChangesAsync()`.
+   - An **Identity Map** ensures that if the same primary key is loaded twice within one Unit of Work, both callers get the exact same in-memory object instance rather than two conflicting copies.
+3. **Avoiding the `N + 1` Lazy-Loading Trap**:
+   - **Lazy Loading** defers loading a child collection until a property is accessed. In high-throughput services, implicit lazy loading is a classic performance bug: looping over 100 parent rows and reading a lazy child property fires **100 sequential synchronous DB queries (`N + 1`)**. Always use explicit eager loading or targeted projection queries.
+4. **Mapping Class Hierarchies (`Single Table / TPH` vs `Multi-Table / TPT`)**:
+   - **Single Table Inheritance (`TPH`)** stores all subclasses in one table with a `Discriminator` column and nullable subclass columns. **Default to `TPH`** (or a `JSONB` column) in high-throughput services because polymorphic reads require **zero SQL joins**, whereas **Table-Per-Type (`TPT`)** splits subclasses across separate tables and forces expensive multi-table joins on every read.
 
 ---
 

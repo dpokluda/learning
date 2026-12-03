@@ -28,129 +28,140 @@ To tolerate $f$ crash-recovery failures, any consensus cluster requires at least
 
 ---
 
-## 2. Single-Decree Paxos and Multi-Paxos
+## 2. Basic Paxos: agreeing on a single write-once value
 
-Leslie Lamport's **Paxos** protocol is the foundational consensus algorithm from which nearly all modern crash-tolerant consensus systems derive[^lamport-paxos][^lamport-paxos-simple].
-Basic (**Single-Decree**) Paxos reaches agreement on a **single immutable value** across three logical roles (which in practice are co-located on every server in the cluster): **Proposers** (which advocate client values), **Acceptors** (which form the fault-tolerant memory of the cluster via majority quorums), and **Learners** (which read the decided outcome).
+Before looking at leader election, understand what **Basic (Single-Decree) Paxos** is actually for[^lamport-paxos][^lamport-paxos-simple]:
+**Basic Paxos is NOT for replacing a dead leader; it is for getting a cluster to agree on a single, write-once value so that once a winner is saved on a majority, no second proposer can ever overwrite it.**
 
-Why can a Proposer not simply send `Accept(value)` to a majority of Acceptors in one round?
-Because two Proposers might concurrently write to two different majorities while a node crashes, leaving neither value with a clear lock on future rounds.
-Paxos solves this by requiring every proposal to carry a **globally unique, totally ordered ballot (proposal) number $n$** (constructed as `(roundCounter, nodeId)`), and executing a **two-phase protocol**[^lamport-paxos-simple]:
+### The Problem Basic Paxos Solves
+
+Suppose we have **3 servers (`S1, S2, S3`)**, and two proposers race at the same time to set a write-once record (for example, who claims a unique username):
+- **Proposer A** wants `"Alice"`.
+- **Proposer B** wants `"Bob"`.
+- Why does a 1-step write fail? If Proposer A sends `"Alice"` to `S1, S2` while Proposer B sends `"Bob"` to `S2, S3`, `S2` simply overwrites `"Alice"` with `"Bob"` and the cluster is split.
+
+### What Each Server Stores (Initially Empty)
+
+In Basic Paxos, every server stores three variables for the record being decided, **all initially empty**:
+1. `promised_round` (`max_promised`): the highest round (ballot) number $n$ this server has promised to listen to (`0` initially).
+2. `accepted_round` (`n_a`): the round number of the value currently saved in Phase 2 (`none` initially).
+3. `accepted_value` (`v_a`): the saved value itself (`none` initially).
 
 ```
-Proposer                        Acceptors (Majority Quorum Q)
+Proposer                        Acceptors (Majority of Servers, e.g. 2 of 3)
    |                                        |
-   |--- Phase 1a: Prepare(n) -------------->|  If n > max_promised:
-   |                                        |    max_promised = n
-   |<-- Phase 1b: Promise(n, n_a, v_a) -----|    return highest accepted (n_a, v_a)
+   |--- Phase 1a: Prepare(round = n) ------>|  If n > promised_round:
+   |                                        |    promised_round = n
+   |<-- Phase 1b: Promise(n_a, v_a) --------|    return currently saved (n_a, v_a)
+   |                                        |    (returns (none, none) if nothing saved yet!)
+   |  [Rule: if all replies are 'none',     |
+   |   use own value v; if any server       |
+   |   returned an existing v_a, MUST       |
+   |   adopt the v_a with highest n_a!]     |
    |                                        |
-   |  [If any Acceptor returned a v_a,      |
-   |   Proposer MUST set v = v_a of         |
-   |   the highest n_a; else use own v]     |
-   |                                        |
-   |--- Phase 2a: Accept(n, v) ------------>|  If n >= max_promised:
-   |                                        |    max_promised = n
-   |                                        |    n_a = n; v_a = v
-   |<-- Phase 2b: Accepted(n, v) -----------|    confirm acceptance
+   |--- Phase 2a: Accept(round = n, v) ---->|  If n >= promised_round:
+   |                                        |    promised_round = n
+   |<-- Phase 2b: Accepted -----------------|    save (n_a = n, v_a = v) and ACK
 ```
 
-Look closely at the interaction between **Phase 1 (Prepare/Promise)** and **Phase 2 (Accept/Accepted)**, because it contains the entire magic of distributed consensus:
-- **Phase 1a (`Prepare(n)`)**: A Proposer picks a ballot number $n$ higher than any it has used before and sends `Prepare(n)` to a majority of Acceptors.
-- **Phase 1b (`Promise(n, highestAcceptedBallot, highestAcceptedValue)`)**: Each Acceptor maintains two durable variables on disk: `maxPromisedBallot` (the highest ballot it has ever promised to consider) and `(acceptedBallot, acceptedValue)` (the highest-numbered proposal it has actually accepted in Phase 2). If $n > \text{maxPromisedBallot}$, the Acceptor updates `maxPromisedBallot = n` (promising **never** to accept any future proposal with a ballot strictly less than $n$) and replies with its current `(acceptedBallot, acceptedValue)` if any. If $n \le \text{maxPromisedBallot}$, the Acceptor rejects (`NACK`) the Prepare.
-- **Phase 2a (`Accept(n, v)`)**: Once the Proposer collects `Promise` responses from a majority quorum $Q$, it selects the value $v$ to propose. **This is the golden safety rule of Paxos**: if *any* Acceptor in the majority quorum returned a previously accepted value in Phase 1b, the Proposer **must abandon its own client value and propose the `acceptedValue` corresponding to the highest `acceptedBallot` among the responses**. Only if every Acceptor in the quorum returned empty (`null`) is the Proposer free to propose its own new value. It then sends `Accept(n, v)` to the Acceptors.
-- **Phase 2b (`Accepted(n, v)`)**: Each Acceptor accepts `(n, v)` if and only if $n \ge \text{maxPromisedBallot}$, persisting `acceptedBallot = n` and `acceptedValue = v` to disk before acknowledging. Once a majority of Acceptors acknowledge Phase 2b, the value $v$ is **chosen (committed)** forever!
+### Step-by-Step Trace: Why `(n_a, v_a)` Prevents Overwriting the Winner
 
-Why is a chosen value immutable forever?
-Suppose value $v_1$ was chosen at ballot $n_1$ by majority quorum $Q_1$.
-Any later Proposer using ballot $n_2 > n_1$ must collect promises from some majority quorum $Q_2$ in Phase 1b.
-Because $Q_1$ and $Q_2$ are both majorities of the same $N$ nodes, **$Q_1 \cap Q_2$ contains at least one Acceptor**.
-That overlapping Acceptor already accepted $(n_1, v_1)$ before promising $n_2 > n_1$, so it will report $(n_1, v_1)$ in Phase 1b, forcing the new Proposer to propose $v_1$ again in Phase 2a!
+Trace what happens when **Proposer A (`round = 10`, wants `"Alice"`)** runs first, and **Proposer B (`round = 20`, wants `"Bob"`)** arrives next:
 
-**Dueling Proposers and Multi-Paxos**: Basic Paxos has two practical drawbacks.
-First, if two Proposers interleave Phase 1a (`P1` sends `Prepare(1)`, `P2` sends `Prepare(2)` before `P1` sends `Accept(1)`, forcing `P1` to retry with `Prepare(3)`, and so on), they can livelock indefinitely.
-Second, running two full network round trips (Phase 1 + Phase 2) for every single log entry doubles write latency.
-**Multi-Paxos** solves both problems at once: instead of running Phase 1 for every log slot independently, a single node runs Phase 1 once with a ballot number covering the *entire future sequence of log slots* to become the stable **Leader**.
-As long as that Leader remains healthy (verified via heartbeats/leases), it skips Phase 1 completely and executes **only Phase 2 (`Accept / Accepted`, 1 RTT)** for every subsequent client write!
+1. **Proposer A (`round = 10`, wants `"Alice"`)**:
+   - **Phase 1 (`Prepare(10)`)**: Proposer A asks a majority (`S1` and `S2`): *"Promise to ignore any round `< 10`, and tell me if you already saved a value."*
+     Neither server has saved anything yet, so both set `promised_round = 10` and reply **`(n_a = none, v_a = none)`** (**empty**).
+   - **Phase 2 (`Accept(10, "Alice")`)**: Because all replies were `none`, Proposer A sends its own value `"Alice"`.
+     `S1` and `S2` save **`(n_a = 10, v_a = "Alice")`**. **`"Alice"` has now won on a majority (`S1, S2`)!** (`S3` missed the messages and is still empty.)
+
+2. **Proposer B (`round = 20`, wants `"Bob"`) arrives next**:
+   - *Why does Paxos allow a higher `round = 20` if a chosen value can never change?* Because if Proposer A crashed, Proposer B **does not know whether Proposer A crashed *before* Phase 2 (leaving all servers at `v_a = none`, in which case Proposer B is free to pick `"Bob"`) or *after* Phase 2!**
+   - **Phase 1 (`Prepare(20)`)**: Proposer B asks majority `S2` and `S3`. Both see `20 > 10` and update `promised_round = 20`.
+     - `S3` replies `(none, none)`.
+     - **But `S2` (which overlaps with Proposer A's majority `S1, S2`!) replies `(n_a = 10, v_a = "Alice")`**!
+   - **Phase 2 (`Accept(20, "Alice")`)**:
+     Because `S2` returned an already-saved value (`v_a = "Alice"`), Proposer B realizes **someone already won before me**!
+     Instead of overwriting `"Alice"` with `"Bob"`, Proposer B is forced to send `Accept(20, "Alice")` so `S3` also gets `"Alice"` and the committed winner is preserved forever.
+
+### From Basic Paxos to Multi-Paxos and Raft
+
+Basic Paxos only decides **one write-once value**.
+To build a real replicated database where a leader accepts an ongoing sequence of writes (`Index 1, Index 2, Index 3, ...`) and gets **replaced by a new leader** when it crashes, you need **Multi-Paxos** or **Raft**.
+Because extending Basic Paxos into Multi-Paxos is notoriously subtle, modern systems (`etcd`, `CockroachDB`, `Consul`, `Kafka KRaft`) use **Raft** instead.
 
 ---
 
-## 3. Raft: understandable state-machine consensus
+## 3. Raft: how leader election and log replication work in practice
 
-While Multi-Paxos is conceptually simple in outline, filling in the details of log gaps, reconfiguration, and leader catch-up is notoriously subtle.
-In 2014, Diego Ongaro and John Ousterhout designed **Raft** (used in etcd, CockroachDB, Consul, and Kafka's KRaft controller) specifically to decompose replicated-log consensus into three explicit subproblems: **Leader Election**, **Log Replication**, and **Safety**[^ongaro-raft].
+Unlike Basic Paxos (which locks in a single value forever), **Raft** is explicitly designed to **elect a new Leader whenever the old Leader crashes** and let that Leader replicate an ordered log of writes in a single round trip[^ongaro-raft].
 
-### Terms and Server States
-
-Raft divides time into monotonically increasing **terms** of arbitrary length, numbered with consecutive integers (`term 1`, `term 2`, ...).
-A Raft term acts as a logical clock and a **generation clock**[^joshi-pds].
-At any moment, each server is in one of three states: **Follower** (passive, responds to leader/candidate RPCs), **Candidate** (actively campaigning to become leader in a new term), or **Leader** (handles all client interactions and replicates log entries).
+Raft divides time into strictly increasing integer **Terms** (`Term 1`, `Term 2`, `Term 3`, ...), where each new election starts a new `Term`[^joshi-pds].
+At any moment, each server is a **Follower**, a **Candidate** (running an election), or the **Leader**.
 
 ```
-                     times out,                   receives votes from
-   startup           starts election              majority of servers
-     |               (term = term + 1)                    |
+                     heartbeat times out,         wins votes from
+   startup           starts election              majority of cluster
+     |               (Term = Term + 1)                    |
      v               ---------------->                    v
 +----------+                                        +-----------+
 | Follower | <------------------------------------- | Candidate |
-+----------+      discovers current leader          +-----------+
-     ^                or higher term                    |   ^
++----------+      receives Heartbeat from           +-----------+
+     ^            new Leader (or higher Term)           |   ^
      |                                                  |   |
-     |            discovers server with                 |   | times out,
-     |                 higher term                      v   | new election
+     |            discovers server with                 |   | split vote timeout,
+     |                 higher Term                      v   | retry in Term + 1
      |               +--------------+                   |   |
      +-------------- |    Leader    | <-----------------+   +---+
                      +--------------+
 ```
 
-Every RPC in Raft (`RequestVote` and `AppendEntries`) carries the sender's current `term`:
-- Whenever any server receives an RPC with a `term > currentTerm`, it immediately updates its `currentTerm` to that higher number and steps down to **Follower**.
-- Whenever any server receives an RPC with a `term < currentTerm`, it immediately rejects the RPC so the stale sender discovers it has been deposed.
+Trace how Raft works on **3 servers (`S1, S2, S3`)**:
 
-### Leader Election and the Log Up-to-Dateness Restriction
+### 1. Normal Operation (`Term 1`: `S1` is Leader, `1 RTT` Writes)
 
-If a Follower receives no `AppendEntries` heartbeat from a valid Leader before its **randomized election timeout** expires (typically chosen uniformly at random between `150 ms` and `300 ms` to prevent split votes), it increments its `currentTerm`, transitions to **Candidate**, votes for itself, and sends `RequestVote(term, candidateId, lastLogIndex, lastLogTerm)` to all peers.
+- `S1` is the Leader for **`Term 1`** and sends periodic **Heartbeats** to Followers `S2` and `S3` so they know `S1` is alive.
+- A client sends `"Set X = 5"` to `S1`.
+- `S1` appends `[Idx 1, Term 1: X=5]` to its log and sends it to `S2` and `S3`.
+- `S2` saves it and replies `OK` (suppose `S3`'s network packet is delayed, so `S3` still has `lastIdx = 0`).
+- As soon as a **majority (`S1 + S2 = 2 of 3`)** has written `[Idx 1]`, `S1` marks `[Idx 1]` **committed** and returns `Success` to the client in **1 round trip**!
 
-How does Raft ensure that a newly elected Leader already holds every previously committed log entry without having to copy entries from followers during election?
-By enforcing the **Election Restriction** inside `RequestVote`[^ongaro-raft]:
-> A voter denies its vote if its own log is more "up-to-date" than the candidate's log, where log $A$ is more up-to-date than log $B$ iff:
-> $$
-> (A.\text{lastLogTerm} > B.\text{lastLogTerm}) \lor \bigl(A.\text{lastLogTerm} = B.\text{lastLogTerm} \land A.\text{lastLogIndex} \ge B.\text{lastLogIndex}\bigr)
-> $$
+### 2. `S1` Crashes $\to$ How `S2` Is Elected New Leader (`Term 2`)
 
-Because a committed entry must reside on a majority of servers, and a Candidate must win votes from a majority of servers, the two majorities overlap in at least one server.
-That overlapping server holds every committed entry and will refuse to vote for any Candidate whose log is less up-to-date than its own; therefore, **every elected Raft Leader is guaranteed to possess all previously committed entries from the moment it wins election** (the **Leader Completeness Property**).
+Now `S1` crashes, so `S2` and `S3` stop receiving heartbeats.
+Watch how Raft answers the three practical questions of leader election:
 
-### Log Replication and the Subtle Previous-Term Commit Rule
+1. **Why don't `S2` and `S3` both start an election at the exact same millisecond?**
+   Each Follower picks a **randomized election timeout between `150 ms` and `300 ms`** (for example, `S2`'s timer is `170 ms` and `S3`'s timer is `260 ms`).
+   When `S1` dies, **`S2`'s timer fires first at `170 ms`**. `S2` increments the term to **`Term 2`**, votes for itself (`1` vote), and sends `RequestVote(Term 2, candidate = S2, lastIdx = 1)` to `S3` (and `S1`) *before* `S3`'s `260 ms` timer even expires!
+   *(If `S2` and `S3` ever did time out at the exact same instant and split the vote 1-to-1, neither gets a majority, and both simply wait another random `150–300 ms` and retry in `Term 3`.)*
+2. **How does Raft prevent out-of-date `S3` (missing `Idx 1`) from becoming Leader, and how many votes are needed?**
+   Each server casts at most **1 vote per Term**, and **only votes `YES` if the candidate's log (`lastTerm`, then `lastIdx`) is at least as up-to-date as the voter's own log**:
+   - If `S3` (`lastIdx = 0`) timed out first and asked `S2` (`lastIdx = 1`) for a vote, **`S2` would vote `NO`** because `S3` is behind `S2`!
+   - When `S2` (`lastIdx = 1`) asks `S3` (`lastIdx = 0`) for a vote in `Term 2`, **`S3` votes `YES`** (`1 >= 0`).
+   - You only need a **majority (`2 of 3`)**, not all servers (`S1` is dead and never replies). With its own vote plus `S3`'s vote (`2 of 3`), **`S2` immediately becomes the new Leader for `Term 2`**!
+3. **How does `S3` learn that `S2` won the election?**
+   The instant `S2` collects a majority of votes, it immediately sends an explicit **`Heartbeat / AppendEntries(Term 2, Leader = S2)`** message to all peers.
+   That heartbeat tells `S3` *"I won `Term 2` and am now the Leader,"* resets `S3`'s election timer so `S3` stays a Follower, and replicates the missing `[Idx 1: X=5]` entry to `S3`.
 
-During normal operation, the Leader appends a client command to its local log as `(term, index, command)` and sends `AppendEntries(term, leaderId, prevLogIndex, prevLogTerm, entries[], leaderCommit)` to all Followers.
-Each Follower verifies the **Log Matching Property**: it checks that its own log contains an entry at `prevLogIndex` whose term equals `prevLogTerm`.
-If not, the Follower rejects the append, and the Leader decrements `nextIndex` for that Follower until they find the exact point where their logs agree, overwriting any uncommitted suffix on the Follower.
+### 3. What If Old `S1` Wakes Up Later (`Term 1` vs `Term 2`)?
 
-Once a log entry created in the Leader's **current term** is replicated to a majority of servers, the Leader marks it **committed** (`commitIndex` advances, which is Raft's **High-Water Mark**), applies it to its local state machine, returns success to the client, and notifies Followers of the new `leaderCommit` in the next `AppendEntries` heartbeat.
-
-One crucial safety detail in Section 5.4.2 of the Raft paper catches even experienced engineers off guard[^ongaro-raft]: **a Raft Leader never commits log entries from a previous term simply by counting that they are now on a majority of replicas.**
-Why? Because an old entry from `term 2` sitting on a majority of nodes could still be overwritten by a Candidate elected in `term 3` whose last log entry has `term 3` (which beats `term 2` in the Election Restriction) if that Candidate gets votes from nodes that did not have the `term 2` entry!
-Instead, a Raft Leader only commits entries from its **own current term** by counting replicas; once an entry from the current term is committed on a majority, the Log Matching Property indirectly commits all preceding entries from earlier terms automatically.
+Suppose `S1` was not dead, just frozen in a 15-second GC pause, and wakes up still thinking it is the Leader of **`Term 1`**.
+When `S1` tries to send a heartbeat or write with `Term = 1` to `S2`, `S2` sees `msg.Term (1) < currentTerm (2)`, **immediately rejects the message**, and replies with `Term = 2`, forcing `S1` to step down to **Follower**!
 
 ---
 
 ## 4. Heartbeats, failure detection, and time-bounded leases
 
-How do nodes know when to trigger an election or revoke a lock?
-In a small consensus group (3 to 7 nodes), the Leader sends periodic **Heartbeats** (empty `AppendEntries` RPCs) to every follower every `heartbeatInterval` (for example, every `50 ms`)[^joshi-pds].
-In a large cluster of hundreds or thousands of nodes (such as Cassandra or Dynamo), all-to-all heartbeating requires $O(N^2)$ messages per tick, which saturates the network; those systems use a **Gossip Protocol** where each node exchanges a heartbeat counter list with 1 to 3 randomly chosen peers every second, propagating membership state across $N$ nodes in $O(\log N)$ rounds[^dynamo-2007].
-
-Fixed heartbeat timeouts (`if silence > 300 ms, declare dead`) struggle on variable cloud networks: set the timeout too short and transient TCP retransmissions trigger disruptive false-positive elections; set it too long and real crashes take minutes to fail over.
-Production systems like Akka and Cassandra solve this with the **$\varphi$ (Phi) Accrual Failure Detector** (Hayashibara et al., 2004)[^phi-accrual]: instead of outputting a binary `Alive / Dead` boolean, the detector models the historical inter-arrival times of heartbeats from a peer as a probability distribution (typically normal or exponential) and computes a continuous suspicion score $\varphi(t) = -\log_{10}(P(\text{heartbeat arrives after } t_{\text{now}} - t_{\text{last}}))$.
-When network jitter increases gradually, the mean and variance of the distribution adapt automatically; when $\varphi$ exceeds a threshold (for example, $\varphi > 8$, corresponding to a $10^{-8}$ chance the delay is normal jitter), the node is marked unreachable.
+How does a distributed system detect dead nodes without drowning the network in traffic or triggering false failovers on minor network hiccups?
+- **Direct Heartbeats (small 3 to 7 node consensus groups)**: In Raft or etcd, the Leader simply sends an empty heartbeat RPC to each Follower every `~50 ms`.
+- **Gossip + Adaptive Timeouts (large 100 to 1,000+ node clusters)**: In systems like Cassandra or Dynamo, all-to-all heartbeats would require $O(N^2)$ messages per tick. Instead, each node exchanges heartbeat counters with a few random peers every second (**Gossip**, spreading news in $O(\log N)$ rounds) and uses an **adaptive failure detector** (**Phi Accrual**[^phi-accrual]) that adjusts its suspicion threshold dynamically based on recent network jitter rather than using a brittle fixed timeout[^dynamo-2007].
 
 ### Time-Bounded Leases
 
-When a single node (a master, a cache updater, or a chunk primary in GFS) needs exclusive permission to mutate a resource or serve authoritative local reads without querying a quorum on every read, a permanent lock is dangerous: if the lock holder crashes, the resource is wedged forever.
-To prevent indefinite lock starvation, distributed systems grant **time-bounded leases** (Gray and Cheriton, 1989)[^leases-1989]:
-- The lock service grants exclusive ownership for a bounded duration $T_{\text{lease}}$ (say, 10 seconds), using a conservative bound on monotonic clock drift.
-- The lease grantor promises **not** to issue a conflicting lease to any other node until at least $T_{\text{lease}}$ has elapsed on the grantor's clock.
-- A healthy lease holder periodically renews (extends) its lease via `KeepAlive` heartbeats before expiration.
+When a single worker or master needs exclusive permission to mutate a resource or serve local reads without polling a quorum on every read, a permanent lock is dangerous: if the lock holder crashes, the resource is wedged forever.
+Instead, coordination services (etcd, ZooKeeper, Chubby) grant **time-bounded leases**[^leases-1989]:
+- The lock service grants exclusive ownership for a bounded TTL $T_{\text{lease}}$ (say, `10 seconds`) and promises not to issue a conflicting lease until $T_{\text{lease}}$ expires.
+- A healthy leader renews its lease via `KeepAlive` heartbeats before the TTL expires; if it crashes, the lease expires automatically and another node can take over.
 
 ---
 
@@ -209,10 +220,10 @@ Atlas prevents this using the exact pattern from Section 5:
 
 ## Before you move on
 
-Consensus protocols solve the problem of getting a fault-tolerant group of nodes to agree on a single leader and a single sequence of operations without split-brain.
-**Single-Decree Paxos** uses two phases (`Prepare/Promise` and `Accept/Accepted`) with ballot numbers so that any new proposer must discover and adopt any value that might already have been chosen by a prior majority; **Multi-Paxos** and **Raft** amortize Phase 1 across an entire leadership term (`Generation Clock`), requiring only a single round trip per write during steady state.
-Raft guarantees **Leader Completeness** by refusing votes to candidates with less up-to-date logs and by only committing log entries from the leader's current term via majority counting.
-Finally, because **time-bounded leases** can be violated on the client side by GC pauses or clock drift, every distributed lock or leadership lease that mutates external storage must pass a monotonically increasing **fencing token** that the storage server validates on every write.
+Consensus protocols get a fault-tolerant group of $2f + 1$ nodes to agree on a single leader and a single sequence of operations without split-brain:
+- **Paxos (`2 phases + overlapping majorities`)**: Phase 1 (`Prepare/Promise`) uses a monotonic ballot number to fence off older proposers and discover any value already accepted by a majority; Phase 2 (`Accept/Accepted`) commits that value on a majority. **Multi-Paxos** runs Phase 1 once per leader election and only Phase 2 (`1 RTT`) per write.
+- **Raft (`terms + up-to-date voter rule`)**: Divides time into monotonic `terms`, elects a leader after a randomized timeout only if its log is at least as up-to-date as a majority of voters, and replicates writes to a majority in `1 RTT`.
+- **Leases + Monotonic Fencing Tokens**: Because a time-bounded lease can expire while a paused leader is frozen in a GC pause before its write hits the network, every write to downstream storage must carry a monotonically increasing **fencing token** (`term` / `epoch`) that the storage server validates (`token >= maxSeenToken`).
 
 Before moving to Module 05, test your understanding on this changed case: suppose a developer implements a distributed lock using a single Redis node (`SET resource_name my_random_value NX PX 10000`) so the lock automatically expires after 10 seconds, and the worker deletes the key when done if `my_random_value` still matches.
 Does this Redis lock protect the downstream database from split-brain corruption if Worker 1 experiences a 12-second GC pause right before executing its SQL `UPDATE`?

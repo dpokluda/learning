@@ -18,11 +18,10 @@ Computers maintain two fundamentally different kinds of physical clocks in the o
 1. **Time-of-day (wall-clock) time** (`DateTimeOffset.UtcNow` in .NET, `clock_gettime(CLOCK_REALTIME)` in POSIX): Returns the current calendar date and time relative to the Unix epoch (`1970-01-01T00:00:00Z`), synchronized periodically against NTP servers. Crucially, **wall-clock time is not guaranteed to move forward monotonically**. If the local quartz oscillator has drifted ahead of the upstream NTP stratum server, the NTP daemon may step or slew the system clock backward, causing a timestamp taken *after* an operation to be numerically smaller than the timestamp taken *before* it.
 2. **Monotonic time** (`Stopwatch.GetTimestamp()` in .NET, `clock_gettime(CLOCK_MONOTONIC)` in POSIX): Counts elapsed nanoseconds or ticks from an arbitrary starting point (such as machine boot). The OS kernel guarantees that a monotonic clock never jumps backward, even when NTP steps the wall clock. However, **monotonic clock values are meaningless across different machines** because each server boots at a different time.
 
-Even calendar time itself contains a subtle trap that has triggered major cloud outages: the distinction between **TAI (International Atomic Time)** and **UTC (Coordinated Universal Time)**[^kleppmann-lectures].
-TAI is a continuous time scale where every day is exactly $86{,}400$ atomic seconds.
-Because the Earth's rotation gradually slows and fluctuates, **UTC inserts (or theoretically removes) leap seconds** at the end of June 30 or December 31 to keep solar noon aligned with atomic clocks.
-Unix timestamps explicitly ignore leap seconds by defining every day as $86{,}400$ seconds, which forces operating systems to repeat the 60th second (`23:59:60`) or step the clock backward by one second when a leap second occurs.
-To prevent Naive code from crashing when `t2 - t1 <= 0`, hyperscale cloud providers use **leap second smearing**: instead of stepping the clock by 1,000 ms all at once, their NTP servers intentionally slew the length of a second by a few parts per million over a 24-hour window around the leap second[^ddia-ch8].
+Even calendar time itself has a quirk that has caused production outages: **leap seconds**[^ddia-ch8][^kleppmann-lectures].
+Because the Earth's rotation fluctuates slightly compared to atomic clocks (**TAI**), **UTC** occasionally inserts a leap second at the end of June 30 or December 31.
+Unix timestamps ignore leap seconds by defining every day as $86{,}400$ seconds, which forces operating systems to repeat the 60th second or step the clock backward—crashing naive code when `t2 - t1 <= 0`.
+Hyperscale cloud providers avoid this via **leap second smearing**, gradually slewing their NTP servers over a 24-hour window instead of stepping the clock by 1,000 ms at once[^ddia-ch8].
 
 What all of this means for system design is straightforward:
 - Use **monotonic clocks** exclusively for measuring local durations, timeouts, and local lease expirations on a single node.
@@ -52,12 +51,11 @@ Node P3:   ---------------- [ d: Write Y=9 ] -------------------------> [ c: rec
 Trace the diagram above using the three rules:
 - Event $a$ (sending $m_1$ on `P1`) happens before $b$ (receiving $m_1$ on `P2`), so $a \rightarrow b$.
 - On `P2`, receiving $m_1$ occurs before sending $m_2$, and sending $m_2$ happens before $c$ on `P3`, so by transitivity $a \rightarrow b \rightarrow c$.
-- Now compare event $d$ on `P3` (`Write Y=9`) with event $a$ on `P1` (`Write X=1`). Did $a$ happen before $d$? No message path leads from $a$ to $d$. Did $d$ happen before $a$? No message path leads from $d$ to $a$ either (since $d$ occurred before `P3` received $m_2$ at $c$).
+- Now compare event $d$ on `P3` (`Write Y=9`) with event $a$ on `P1` (`Write X=1`). No message path leads from $a$ to $d$, and no message path leads from $d$ to $a$ (since $d$ occurred before `P3` received $m_2$ at $c$).
 
-Mathematically, the happens-before relation $\rightarrow$ is a **strict partial order** (it is irreflexive, meaning never $a \rightarrow a$, and transitive).
-Because it is a partial order rather than a total order, there exist pairs of events where neither $a \rightarrow b$ nor $b \rightarrow a$.
+Because happens-before ($\rightarrow$) only orders events connected by a chain of messages, there are pairs of events where neither $a \rightarrow b$ nor $b \rightarrow a$.
 When neither event happened before the other, we say that $a$ and $b$ are **concurrent**, written $a \parallel b$[^lamport-1978].
-Concurrency in distributed systems does not mean "occurred at the exact same physical picosecond"; it means **neither event knew about the other when it occurred**.
+Concurrency in distributed systems does not mean "occurred at the exact same physical nanosecond"; it means **neither event knew about the other when it occurred**.
 
 ---
 
@@ -73,7 +71,7 @@ Each node $i$ maintains a single integer counter $L_i$, initialized to `0`, and 
    $$
 2. **Piggybacking**: When node $i$ sends a message $m$, it attaches its updated counter value $t_m = L_i$ to the message.
 3. **Receive merge**: When node $j$ receives a message $(m, t_m)$, it advances its counter past both its own current value and the message's timestamp, and then increments by 1 for the receive event:
-   $$S
+   $$
    L_j \leftarrow \max(L_j, t_m) + 1
    $$
 
@@ -125,7 +123,7 @@ Now compare two vector timestamps $V(a)$ and $V(b)$:
 - **Strictly less than ($V(a) < V(b)$)**: For every slot $k$, $V(a)[k] \le V(b)[k]$, **and** there is at least one slot $k'$ where $V(a)[k'] < V(b)[k']$.
 - **Concurrent ($V(a) \parallel V(b)$)**: Neither $V(a) \le V(b)$ nor $V(b) \le V(a)$; that is, $V(a)$ is larger in at least one slot, and $V(b)$ is larger in at least one other slot (for example, `[2, 1, 0]` vs `[1, 3, 0]`).
 
-Unlike Lamport clocks, Vector clocks provide an **isomorphism** with causality[^fidge-1988]:
+Unlike Lamport clocks, Vector clocks work in **both directions**[^fidge-1988]:
 
 $$
 (a \rightarrow b) \iff \bigl(V(a) < V(b)\bigr) \qquad \text{and} \qquad (a \parallel b) \iff \bigl(V(a) \parallel V(b)\bigr)

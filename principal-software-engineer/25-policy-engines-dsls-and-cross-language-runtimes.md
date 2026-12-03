@@ -144,95 +144,39 @@ However, crossing the **Managed (`.NET`) <-> Unmanaged (`Rust`) FFI Boundary** s
      (Immediate Undefined Behavior / Process Crash!).        is UB; catch and return an error code/buffer!
 ```
 
-Let us examine the exact Rust `extern "C"` side and the idiomatic .NET 10 `[LibraryImport]` + `SafeHandle` wrapper side by side:
+The minimal C# `[LibraryImport]` declaration and Rust `extern "C"` entry point illustrate how those three rules fit together:
+
+```csharp
+// C# Side: source-generated [LibraryImport] pins ReadOnlySpan<byte> UTF-8 with zero heap copy
+public static partial class NativePolicyInterop
+{
+    [LibraryImport("atlas_policy_engine", EntryPoint = "policy_engine_evaluate_utf8")]
+    internal static partial int EvaluateUtf8(
+        SafePolicyEngineHandle engine,
+        ReadOnlySpan<byte> inputUtf8,
+        nuint inputLength);
+}
+```
 
 ```rust
-// Rust Side (Cargo.toml: crate-type = ["cdylib"])
-use std::panic::catch_unwind;
-use std::slice;
-
-pub struct PolicyEngine {
-    // Pre-compiled ASTs and arena buffers owned by Rust
-}
-
-#[no_mangle]
-pub extern "C" fn policy_engine_create() -> *mut PolicyEngine {
-    let engine = Box::new(PolicyEngine {});
-    Box::into_raw(engine)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn policy_engine_destroy(engine_ptr: *mut PolicyEngine) {
-    if !engine_ptr.is_null() {
-        // Retake ownership and drop deterministically
-        drop(Box::from_raw(engine_ptr));
-    }
-}
-
-// Returns: 1 = Allowed, 0 = Denied, < 0 = Error code (never panics across FFI!)
+// Rust Side: catches panics before the C-ABI boundary and reads the borrowed UTF-8 slice in place
 #[no_mangle]
 pub unsafe extern "C" fn policy_engine_evaluate_utf8(
     engine_ptr: *const PolicyEngine,
     input_utf8_ptr: *const u8,
     input_utf8_len: usize,
 ) -> i32 {
-    let result = catch_unwind(|| {
-        if engine_ptr.is_null() || input_utf8_ptr.is_null() {
-            return -1;
-        }
-        let _engine = &*engine_ptr;
-        let input_bytes = slice::from_raw_parts(input_utf8_ptr, input_utf8_len);
-        // Parse UTF-8 in place with zero copy and evaluate pre-compiled AST...
-        if input_bytes.len() > 2 { 1 } else { 0 }
-    });
-
-    result.unwrap_or(-99) // Catch any Rust panic and translate to error code -99
+    std::panic::catch_unwind(|| {
+        let _input_bytes = std::slice::from_raw_parts(input_utf8_ptr, input_utf8_len);
+        1 // Evaluate pre-compiled AST over input_bytes in Rust's arena without .NET GC pressure
+    }).unwrap_or(-99)
 }
 ```
 
-And here is the matching production C# wrapper using source-generated `[LibraryImport]` and `SafeHandleZeroOrMinusOneIsInvalid` (which guarantees native memory is freed even under asynchronous thread aborts or exceptions):
-
-```csharp
-using System.Runtime.InteropServices;
-using System.Text;
-using Microsoft.Win32.SafeHandles;
-
-public static partial class NativePolicyInterop
-{
-    private const string NativeLibName = "atlas_policy_engine";
-
-    [LibraryImport(NativeLibName, EntryPoint = "policy_engine_create")]
-    internal static partial IntPtr CreateEngine();
-
-    [LibraryImport(NativeLibName, EntryPoint = "policy_engine_destroy")]
-    internal static partial void DestroyEngine(IntPtr enginePtr);
-
-    [LibraryImport(NativeLibName, EntryPoint = "policy_engine_evaluate_utf8")]
-    internal static partial int EvaluateUtf8(
-         SafePolicyEngineHandle engine,
-         ReadOnlySpan<byte> inputUtf8,
-         nuint inputLength);
-}
-
-public sealed class SafePolicyEngineHandle : SafeHandleZeroOrMinusOneIsInvalid
-{
-    public SafePolicyEngineHandle() : base(ownsHandle: true)
-    {
-        SetHandle(NativePolicyInterop.CreateEngine());
-    }
-
-    protected override bool ReleaseHandle()
-    {
-        NativePolicyInterop.DestroyEngine(handle);
-        return true;
-    }
-}
-```
-
-Look at why passing `ReadOnlySpan<byte> inputUtf8` directly to a source-generated `[LibraryImport]` method is so fast in modern .NET:
-1. Instead of marshaling a C# `string` (which is UTF-16 in memory and would force the runtime to allocate a new null-terminated UTF-8 heap buffer and copy every byte on every P/Invoke call!), your ASP.NET Core / Kafka pipeline already receives JSON payloads as **UTF-8 bytes (`ReadOnlySpan<byte>`)**.
-2. The `[LibraryImport]` source generator pins the `ReadOnlySpan<byte>` on the thread stack using a `fixed` pointer for the microsecond duration of the synchronous native call, passing the raw `(byte*, length)` pointer directly to Rust's `slice::from_raw_parts` with **zero heap allocations and zero memory copies**!
-3. When you also need **sandboxed multi-tenant isolation** for untrusted third-party policy plugins, you can compile the exact same Rust policy crate to **`wasm32-unknown-unknown` (WebAssembly)** and execute it inside `.NET` via **`Wasmtime`** with deterministic **fuel metering** (bounding the exact number of CPU instructions a policy is allowed to execute!).
+Look at why passing `ReadOnlySpan<byte> inputUtf8` directly to `[LibraryImport]` matters at scale:
+1. Marshaling a UTF-16 C# `string` across P/Invoke allocates and copies a temporary UTF-8 buffer on every call, whereas pinning an incoming `ReadOnlySpan<byte>` UTF-8 request buffer passes `(byte*, length)` in **zero allocations and zero copies**.
+2. Wrapping the native pointer in a `SafeHandle` ensures deterministic cleanup (`Box::from_raw`), and `std::panic::catch_unwind` prevents a Rust panic from unwinding across the C ABI and crashing the host .NET process.
+3. When untrusted third-party tenant plugins also require memory sandboxing, the same Rust crate can compile to **WebAssembly (`wasm32`)** and run with deterministic instruction fuel metering.
 
 Let us also write a complete, self-contained C# implementation of our **Stage 1 + Stage 2 + Stage 3 Applicability & Multi-Criteria Driver Ranking Engine** that you can run and test directly in `PrincipalEngineerDrills`:
 

@@ -55,93 +55,18 @@ Production runtimes defend against hash flooding in two ways:
 1. **Per-Process Randomized Hash Seeds / Keyed `SipHash`**: Runtimes initialize string hashing with a cryptographic random 128-bit secret key per process startup (or use **SipHash-2-4**) so an external attacker cannot precompute colliding keys offline.
 2. **Collision Threshold Treeification / Re-seeding**: If any single bucket chain in .NET `Dictionary` or Java `HashMap` exceeds a collision threshold (e.g., 100 collisions in .NET or 8 in Java), the runtime dynamically switches to a randomized cryptographic hash or converts the bucket chain into a balanced $O(\log N)$ Red-Black Tree!
 
-### 4. Classic Hash Table Problem Patterns (All Seven `Hash-Table.md` Drills)
+### 4. Classic Hash Table Problem Patterns
 
-Beyond hash table internals, seven recurring data-processing drills from `Hash-Table.md` demonstrate how $O(1)$ set/dictionary lookups collapse quadratic $O(N^2)$ or $O(N^4)$ loops into linear $O(N)$ (or $O(N^2)$) single passes:
+In coding interviews, $O(1)$ `HashSet<T>` and `Dictionary<TKey, TValue>` lookups regularly collapse $O(N^2)$ nested loops into a single $O(N)$ pass:
 
-1. **Check if Two Arrays Are Disjoint (`O(N + M)` time, `O(min(N, M))` space)**: Two arrays are disjoint if they share zero elements in common (`A intersect B == empty`). Load the smaller array into a `HashSet<T> set` in $O(\min(N, M))$ time and space, then iterate through the larger array and return `false` the instant `set.Contains(elem)` returns `true`. (This same `HashSet<T>` complement pattern solves **Two-Sum (`a + b == n`)**: for each `x`, check if `seen.Contains(n - x)` before adding `x` to `seen`.)
-2. **Find Symmetric Pairs `(a, b)` and `(b, a)` in an Array (`O(N)` time)**: Given an array of pairs `(first, second)`, store seen pairs in a `Dictionary<int, int> map`. For each pair `(a, b)`, check if `map.TryGetValue(b, out int existingTarget) && existingTarget == a`; if so, `(b, a)` and `(a, b)` are a symmetric pair! Otherwise set `map[a] = b`.
-3. **Find Two Pairs `(a, b)` and `(c, d)` Such That `a + b == c + d` (`O(N^2)` time instead of `O(N^4)`)**: Iterate through all index pairs `(i, j)` with `i < j`, compute `long sum = arr[i] + arr[j]`, and probe a `Dictionary<long, (int I, int J)> sumToPair`. If `sumToPair` already holds a pair `(p, q)` with `p != i && p != j && q != i && q != j`, return both pairs immediately; otherwise record `sumToPair[sum] = (i, j)`.
-4. **Find if a Subarray with Sum Equal to `0` (or `K`) Exists (`O(N)` Prefix-Sum Map)**: A contiguous subarray `arr[i..j]` sums to `0` if and only if the cumulative prefix sum at index `j` equals the cumulative prefix sum at index `i - 1` ($P_j - P_{i-1} = 0 \iff P_j = P_{i-1}$), or $P_j = 0$ directly. Walk the array once while maintaining `long runningSum = 0` and a `HashSet<long> seenPrefixes = [0]`: if `arr[j] == 0` or `!seenPrefixes.Add(runningSum + arr[j])`, a zero-sum subarray exists! Generalizing to a `Dictionary<long, int> prefixCounts = new() { [0] = 1 }` counts how many subarrays sum to any target `K` by summing `prefixCounts.GetValueOrDefault(runningSum - K)`.
-5. **First Non-Repeating Integer in an Array (`O(N)` two-pass frequency map)**: Pass 1 iterates through `arr` and populates `Dictionary<int, int> counts` (`counts[x] = counts.GetValueOrDefault(x) + 1`). Pass 2 iterates through `arr` in its **original array index order** and returns the first `x` where `counts[x] == 1`. Why iterate `arr` in Pass 2 instead of iterating `counts`? Because iterating `arr` guarantees returning the *first* non-repeating element in input order regardless of hash bucket ordering!
-6. **Remove Duplicates from an Unsorted Linked List Using Hashing (`O(N)` time)**: Maintain a `HashSet<T> visited`, a `Node? curr = head`, and a `Node? prev = null`. As you walk `curr`, if `visited.Add(curr.Value)` returns `true` (first time seen), advance `prev = curr`; if `visited.Add(curr.Value)` returns `false` (duplicate!), unlink `curr` in $O(1)$ by setting `prev!.Next = curr.Next`.
-7. **Union and Intersection of Two Lists Using Hashing (`O(N + M)` time)**:
-   - **Union (`A union B`)**: Traverse `list1` and `list2` sequentially with a single `HashSet<T> visited`; append each element `x` to the result list only when `visited.Add(x)` returns `true`.
-   - **Intersection (`A intersect B`)**: Traverse `list1` and insert every element into `HashSet<T> inFirst`; then traverse `list2` and append `x` to the result list whenever `inFirst.Remove(x)` returns `true` (using `.Remove(x)` so duplicate copies of `x` in `list2` are not emitted twice!).
+1. **Disjoint Sets, Union/Intersection, and Two-Sum (`O(N)` time)**: Load the smaller collection into a `HashSet<T>` and probe each element of the second collection (`set.Contains(x)` for disjoint/intersection, or `set.Contains(target - x)` for Two-Sum). To deduplicate an unsorted linked list in one pass, unlink `curr` (`prev.Next = curr.Next`) whenever `!visited.Add(curr.Value)`.
+2. **Symmetric Pairs `(a, b)` and `(b, a)` (`O(N)` time) and Equal-Sum Pairs `a + b == c + d` (`O(N^2)` instead of `O(N^4)`)**: Map `seen[a] = b` and check if `seen.TryGetValue(b, out int partner) && partner == a`. Similarly, mapping `sumToPair[arr[i] + arr[j]] = (i, j)` finds distinct pairs with matching sums in $O(N^2)$.
+3. **Subarray with Sum Equal to `0` or `K` (`O(N)` Prefix-Sum Set)**: A contiguous subarray `arr[i..j]` sums to `0` if and only if the cumulative prefix sum at `j` equals an earlier prefix sum at `i - 1` ($P_j - P_{i-1} = 0 \iff P_j = P_{i-1}$). Walk the array once maintaining `runningSum` and a `HashSet<long> prefixSums = { 0 }`; the instant `!prefixSums.Add(runningSum)` returns `false`, a zero-sum subarray exists!
+4. **First Non-Repeating Element (`O(N)` Two-Pass Frequency Map)**: Pass 1 counts occurrences in `Dictionary<int, int> counts`. Pass 2 iterates the **original array in index order** and returns the first `x` where `counts[x] == 1`.
 
 ```csharp
-public static class HashTableDrills
+public static class HashTablePatterns
 {
-    public static bool AreDisjoint<T>(ReadOnlySpan<T> a, ReadOnlySpan<T> b) where T : notnull
-    {
-        if (a.Length > b.Length)
-        {
-            return AreDisjoint(b, a);
-        }
-
-        HashSet<T> set = new HashSet<T>(a.Length);
-        foreach (T item in a)
-        {
-            set.Add(item);
-        }
-
-        foreach (T item in b)
-        {
-            if (set.Contains(item))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    public static IReadOnlyList<(int A, int B)> FindSymmetricPairs(ReadOnlySpan<(int First, int Second)> pairs)
-    {
-        List<(int, int)> result = new List<(int, int)>();
-        Dictionary<int, int> seen = new Dictionary<int, int>();
-
-        foreach ((int a, int b) in pairs)
-        {
-            if (seen.TryGetValue(b, out int partner) && partner == a)
-            {
-                result.Add((b, a));
-            }
-            else
-            {
-                seen[a] = b;
-            }
-        }
-
-        return result;
-    }
-
-    public static ((int A, int B), (int C, int D))? FindEqualSumPairs(ReadOnlySpan<int> arr)
-    {
-        Dictionary<long, (int I, int J)> sumToIndices = new Dictionary<long, (int, int)>();
-
-        for (int i = 0; i < arr.Length; i++)
-        {
-            for (int j = i + 1; j < arr.Length; j++)
-            {
-                long sum = (long)arr[i] + arr[j];
-                if (sumToIndices.TryGetValue(sum, out (int I, int J) prev))
-                {
-                    if (prev.I != i && prev.I != j && prev.J != i && prev.J != j)
-                    {
-                        return ((arr[prev.I], arr[prev.J]), (arr[i], arr[j]));
-                    }
-                }
-                else
-                {
-                    sumToIndices[sum] = (i, j);
-                }
-            }
-        }
-
-        return null;
-    }
-
     public static bool HasZeroSumSubarray(ReadOnlySpan<int> arr)
     {
         HashSet<long> prefixSums = new HashSet<long> { 0L };
@@ -152,7 +77,7 @@ public static class HashTableDrills
             runningSum += x;
             if (x == 0 || !prefixSums.Add(runningSum))
             {
-                return true;
+                return true; // Duplicate prefix sum means the slice between them summed to 0!
             }
         }
 
@@ -234,41 +159,17 @@ Every Principal engineer should know not just the asymptotic bounds of `Selectio
 | **MergeSort** | $O(N \log N)$ across all cases | $O(N)$ buffer | **Yes** | When **stability** (preserving relative order of equal keys) is required (e.g., `Enumerable.OrderBy` / TimSort) or when merging linked lists / external sequential streams. |
 | **Counting / Radix Sort** | $O(N \cdot (k / d))$ linear | $O(N + 2^d)$ | Yes | Fixed-width integers (`uint64`, IP addresses, timestamps) when $N$ is large and beating the $\Omega(N \log N)$ comparison bound matters. |
 
-### 1. Elementary Quadratic Sorts: Selection, Insertion, and Bubble Sort (`Sort.md`)
+### 1. Insertion Sort, Merge Sort, and QuickSort in C#
 
-Why study the three elementary $O(N^2)$ sorts if $O(N \log N)$ algorithms exist? Because their loop invariants explain how data movement and hardware cache lines behave on small arrays:
+Let us compare the core implementations of the three in-memory sorts that matter in practice (`InsertionSort` for tiny/nearly-sorted slices, `MergeSort` for guaranteed $O(N \log N)$ stable sorting, and `QuickSort` for in-place cache-friendly partitioning):
 
-- **Selection Sort**: Divides the array into a sorted prefix `a[0..i-1]` and an unsorted suffix `a[i..N-1]`. In iteration `i`, it scans `j = i + 1 .. N - 1` to find the index `minIdx` of the smallest element in the unsorted suffix and swaps `a[i]` with `a[minIdx]`. Even if the input is already sorted, Selection Sort blindly performs $\frac{N(N-1)}{2}$ comparisons (**$\Theta(N^2)$ in all cases**), and its long-range swap can reorder equal elements (**unstable**). Its single virtue is that it executes **at most $N - 1$ swaps total ($O(N)$ memory writes)**.
-- **Insertion Sort**: Also maintains a sorted prefix `a[0..i-1]`, but instead of scanning the entire unsorted suffix for the global minimum, it takes the very next element `v = a[i]` and shifts larger elements in `a[0..i-1]` one slot to the right (`a[j] = a[j - 1]`) until `v` drops into its exact sorted slot.
-  Look at why **Insertion Sort is the undisputed champion for small arrays ($N \le 24$) and nearly sorted streams**:
-  1. Using a single temp variable `v = a[i]` and shifting `a[j] = a[j - 1]` cuts memory writes in half compared to swapping `exchange(a[j-1], a[j])` on every step.
-  2. If each element in a stream is at most $k$ positions away from its sorted position (an array with $I$ inversions), Insertion Sort runs in **$O(N + I)$ linear time**; just $N - 1$ comparisons when the input is already sorted!
-  3. It has zero recursion overhead and walks sequentially within a single 64-byte CPU cache line, which is why `.NET Array.Sort` stops QuickSort recursion at partition size $\le 16$ and finishes with Insertion Sort.
-- **Bubble Sort**: Repeatedly steps through the array comparing adjacent elements `(a[j - 1], a[j])` and swapping them if `a[j] < a[j - 1]`, so the next smallest (or largest) element "bubbles" into position at index `i`. Adding a boolean `bool swapped` flag per pass allows Bubble Sort to exit in $O(N)$ if no swaps occur, but whenever elements are out of order it performs $3\times$ more memory writes than Insertion Sort's shift loop.
+- **Insertion Sort**: Maintains a sorted prefix `a[0..i-1]`, takes `v = a[i]`, and shifts larger elements one slot right (`a[j] = a[j - 1]`) until `v` drops into place. Because it runs in $O(N + I)$ time (where $I$ is the number of inversions) with zero allocations, `.NET Array.Sort` switches to Insertion Sort for all small partitions ($N \le 16$).
+- **Merge Sort**: Splits the array in half recursively and merges the two sorted halves using a single pre-allocated auxiliary `temp[]` array (`temp[i] <= temp[j]` preserves stability in $\Theta(N \log N)$ worst-case time).
+- **QuickSort**: Selects a pivot (using **Median-of-Three** on `left, mid, right` so already-sorted inputs do not degrade to $O(N^2)$), partitions elements `< pivot` to the left and `>= pivot` to the right in place, and recurses on both sides.
 
 ```csharp
-public static class ElementarySorts
+public static class CoreSorts
 {
-    public static void SelectionSort(Span<int> a)
-    {
-        for (int i = 0; i < a.Length - 1; i++)
-        {
-            int minIdx = i;
-            for (int j = i + 1; j < a.Length; j++)
-            {
-                if (a[j] < a[minIdx])
-                {
-                    minIdx = j;
-                }
-            }
-
-            if (minIdx != i)
-            {
-                (a[i], a[minIdx]) = (a[minIdx], a[i]);
-            }
-        }
-    }
-
     public static void InsertionSort(Span<int> a)
     {
         for (int i = 1; i < a.Length; i++)
@@ -285,202 +186,75 @@ public static class ElementarySorts
         }
     }
 
-    public static void BubbleSort(Span<int> a)
+    public static void MergeSort(Span<int> a)
     {
-        for (int i = 0; i < a.Length - 1; i++)
-        {
-            bool swapped = false;
-            for (int j = a.Length - 1; j > i; j--)
-            {
-                if (a[j] < a[j - 1])
-                {
-                    (a[j - 1], a[j]) = (a[j], a[j - 1]);
-                    swapped = true;
-                }
-            }
-
-            if (!swapped)
-            {
-                break;
-            }
-        }
-    }
-}
-```
-
-### 2. Merge Sort ($O(N \log N)$ Worst-Case, Stable Divide-and-Conquer)
-
-Invented by John von Neumann in 1945, **Merge Sort** recursively splits `a[left..right]` at `mid = left + (right - left) / 2` until subarrays reach length 1, and then merges the two sorted halves `a[left..mid]` and `a[mid+1..right]` using an auxiliary buffer `temp[]`.
-Because splitting always divides the array in exact halves regardless of key values, Merge Sort obeys the recurrence $T(N) = 2T(N/2) + \Theta(N)$, guaranteeing **$\Theta(N \log N)$ time even in the worst case**.
-Furthermore, writing `if (temp[i] <= temp[j])` (taking from the left half when keys are equal) makes Merge Sort **strictly stable**, preserving the relative order of records that share the same sort key.
-In production C#, allocate the auxiliary buffer `int[] temp = new int[a.Length]` **once** up front and pass it down the recursion rather than allocating a new array on every merge call!
-
-```csharp
-public static void MergeSort(Span<int> a)
-{
-    if (a.Length <= 1)
-    {
-        return;
-    }
-
-    int[] temp = new int[a.Length];
-    MergeSortRecursive(a, temp, 0, a.Length - 1);
-}
-
-private static void MergeSortRecursive(Span<int> a, int[] temp, int left, int right)
-{
-    if (left >= right)
-    {
-        return;
-    }
-
-    int mid = left + ((right - left) / 2);
-    MergeSortRecursive(a, temp, left, mid);
-    MergeSortRecursive(a, temp, mid + 1, right);
-
-    // Optimization: if the largest item of the left half <= smallest of the right half, already sorted!
-    if (a[mid] <= a[mid + 1])
-    {
-        return;
-    }
-
-    for (int k = left; k <= right; k++)
-    {
-        temp[k] = a[k];
-    }
-
-    int i = left;
-    int j = mid + 1;
-    for (int k = left; k <= right; k++)
-    {
-        if (i > mid)
-        {
-            a[k] = temp[j++];
-        }
-        else if (j > right)
-        {
-            a[k] = temp[i++];
-        }
-        else if (temp[i] <= temp[j]) // '<=' guarantees stability!
-        {
-            a[k] = temp[i++];
-        }
-        else
-        {
-            a[k] = temp[j++];
-        }
-    }
-}
-```
-
-### 3. QuickSort: Hoare's Two-Pointer Partition vs Lomuto's Partition and Pivot Selection
-
-Developed by Tony Hoare in 1960, **QuickSort** sorts in place without an $O(N)$ auxiliary buffer by choosing a **pivot** element `v`, **partitioning** the subarray so all elements $\le v$ sit to the left of the pivot's final index `p` and all elements $\ge v$ sit to the right, and recursively sorting `a[left..p-1]` and `a[p+1..right]`.
-
-You should know both classic partition schemes and why Hoare's scheme from `Sort.md` is faster in practice:
-1. **Hoare / Sedgewick Two-Pointer Partition (`Sort.md`)**: Places pivot `v = a[right]` at the right end, starts pointer `i = left - 1` scanning right (`while (a[++i] < v)`) and pointer `j = right` scanning left (`while (v < a[--j]) if (j == left) break;`). Whenever `i < j`, it swaps the out-of-place pair `(a[i], a[j])`; when the pointers cross (`i >= j`), it swaps the pivot `a[right]` into `a[i]` and returns `i`.
-   *Why stopping on equal keys (`< v` instead of `<= v`) matters*: If an array contains 1,000,000 identical keys (`[5, 5, 5, ...]`), stopping both pointers on keys equal to the pivot causes `i` and `j` to swap equal keys and meet at the **exact midpoint**, keeping the recursion tree balanced at $O(N \log N)$ instead of degenerating to $O(N^2)$!
-2. **Lomuto Single-Direction Partition**: Maintains a single boundary index `storeIdx = left` and scans `j = left .. right - 1`: whenever `a[j] < pivot`, it swaps `a[storeIdx]` with `a[j]` and increments `storeIdx`, finally swapping the pivot into `a[storeIdx]`. Lomuto is simpler to write on a whiteboard, but performs $3\times$ more swaps than Hoare's two-pointer scan on average and degrades to $O(N^2)$ when all elements are equal.
-3. **Preventing the $O(N^2)$ Worst Case on Sorted Inputs (Median-of-Three Pivot Selection)**: If you naively pick `a[right]` as the pivot on an array that is *already sorted* (`[1, 2, 3, ..., N]`), every partition splits into `N - 1` and `0` elements, causing $O(N^2)$ comparisons and $O(N)$ stack depth! Selecting the **Median of Three** (`left`, `mid`, `right`) as the pivot guarantees an ideal midpoint split on sorted and reverse-sorted arrays.
-
-```csharp
-public static class QuickSortAlgorithms
-{
-    public static void QuickSortHoare(Span<int> a)
-    {
-        if (a.Length > 1)
-        {
-            QuickSortHoareRecursive(a, 0, a.Length - 1);
-        }
-    }
-
-    private static void QuickSortHoareRecursive(Span<int> a, int l, int r)
-    {
-        if (r <= l)
+        if (a.Length <= 1)
         {
             return;
         }
 
-        // Median-of-three pivot selection placed at a[r] to avoid O(N^2) on sorted input
-        int mid = l + ((r - l) / 2);
-        if (a[mid] < a[l])
-        {
-            (a[l], a[mid]) = (a[mid], a[l]);
-        }
-
-        if (a[r] < a[l])
-        {
-            (a[l], a[r]) = (a[r], a[l]);
-        }
-
-        if (a[mid] < a[r])
-        {
-            (a[mid], a[r]) = (a[r], a[mid]);
-        }
-
-        int p = PartitionHoare(a, l, r);
-        QuickSortHoareRecursive(a, l, p - 1);
-        QuickSortHoareRecursive(a, p + 1, r);
+        int[] temp = new int[a.Length];
+        MergeSortRecursive(a, temp, 0, a.Length - 1);
     }
 
-    private static int PartitionHoare(Span<int> a, int l, int r)
+    private static void MergeSortRecursive(Span<int> a, int[] temp, int left, int right)
     {
-        int i = l - 1;
-        int j = r;
-        int v = a[r];
-
-        while (true)
-        {
-            while (a[++i] < v)
-            {
-            }
-
-            while (v < a[--j])
-            {
-                if (j == l)
-                {
-                    break;
-                }
-            }
-
-            if (i >= j)
-            {
-                break;
-            }
-
-            (a[i], a[j]) = (a[j], a[i]);
-        }
-
-        (a[i], a[r]) = (a[r], a[i]);
-        return i;
-    }
-
-    public static void QuickSortLomuto(Span<int> a, int l, int r)
-    {
-        if (r <= l)
+        if (left >= right)
         {
             return;
         }
 
-        int pivot = a[r];
-        int storeIdx = l;
-        for (int j = l; j < r; j++)
+        int mid = left + ((right - left) / 2);
+        MergeSortRecursive(a, temp, left, mid);
+        MergeSortRecursive(a, temp, mid + 1, right);
+        if (a[mid] <= a[mid + 1])
         {
-            if (a[j] < pivot)
+            return; // Already ordered across boundary
+        }
+
+        for (int k = left; k <= right; k++)
+        {
+            temp[k] = a[k];
+        }
+
+        int i = left, j = mid + 1;
+        for (int k = left; k <= right; k++)
+        {
+            if (i > mid) a[k] = temp[j++];
+            else if (j > right) a[k] = temp[i++];
+            else if (temp[i] <= temp[j]) a[k] = temp[i++]; // '<=' guarantees stability
+            else a[k] = temp[j++];
+        }
+    }
+
+    public static void QuickSort(Span<int> a, int left, int right)
+    {
+        if (left >= right)
+        {
+            return;
+        }
+
+        int pivot = a[left + ((right - left) / 2)];
+        int i = left, j = right;
+        while (i <= j)
+        {
+            while (a[i] < pivot) i++;
+            while (a[j] > pivot) j--;
+            if (i <= j)
             {
-                (a[storeIdx], a[j]) = (a[j], a[storeIdx]);
-                storeIdx++;
+                (a[i], a[j]) = (a[j], a[i]);
+                i++;
+                j--;
             }
         }
 
-        (a[storeIdx], a[r]) = (a[r], a[storeIdx]);
-        QuickSortLomuto(a, l, storeIdx - 1);
-        QuickSortLomuto(a, storeIdx + 1, r);
+        if (left < j) QuickSort(a, left, j);
+        if (i < right) QuickSort(a, i, right);
     }
 }
 ```
 
-### 4. External $K$-Way Merge Sort (Sorting 10 TB with 4 GB of RAM)
+### 2. External $K$-Way Merge Sort (Sorting 10 TB with 4 GB of RAM)
 
 Suppose you need to sort a **10 TB log file** on disk using a worker with only **4 GB of RAM** (or compact 10 SSTables in an LSM-Tree, Module 06).
 You use **External $K$-Way Merge Sort**:
@@ -499,11 +273,11 @@ In memory, you represent a graph in one of two ways:
 
 ### Graph Traversals, Path Counting, Cycle Detection, and Topological Sort
 
-Every Principal engineer must be able to write and reason about the core graph traversal and ordering algorithms from `Graph.md`:
+Every Principal engineer must be able to write and reason about the core graph traversal and ordering algorithms:
 
 1. **Breadth-First Search (`BFS`, $O(V + E)$)**: Uses a FIFO `Queue<int>` and a `visited[]` array (or `distance[]` array initialized to `-1`) to explore vertices strictly in layers of edge distance from the source, wrapped in an outer loop over `0..V-1` if the graph is disconnected. **BFS guarantees finding the shortest path (minimum number of hops) in any unweighted graph.**
 2. **Depth-First Search (`DFS`, $O(V + E)$)**: Uses recursion or an explicit LIFO `Stack<int>` to plunge to the end of a branch before backtracking. Used to enumerate **Connected Components** (incrementing a component counter each time the outer loop over `0..V-1` launches a traversal from an unvisited vertex) and test **Bipartiteness via 2-Coloring** (alternating `Color 0` and `Color 1` across neighbors; if any edge connects two vertices of the same color, the graph contains an odd-length cycle and is *not* bipartite!).
-3. **Counting All Simple Paths Between Two Nodes (`CountPaths`, DFS with Backtracking or DAG Memoization)**: Suppose we want to count how many distinct simple paths exist from `source` to `destination` in a directed graph (`Graph.md`). Our base case occurs when `current == destination`, which returns `1` path found! Otherwise, mark `onCurrentPath[current] = true`, recursively sum `CountPaths(neighbor, destination)` across all neighbors not currently on the active path, and **backtrack (`onCurrentPath[current] = false`)** before returning so other branches can still traverse through `current`:
+3. **Counting All Simple Paths Between Two Nodes (`CountPaths`, DFS with Backtracking or DAG Memoization)**: Suppose we want to count how many distinct simple paths exist from `source` to `destination` in a directed graph. Our base case occurs when `current == destination`, which returns `1` path found! Otherwise, mark `onCurrentPath[current] = true`, recursively sum `CountPaths(neighbor, destination)` across all neighbors not currently on the active path, and **backtrack (`onCurrentPath[current] = false`)** before returning so other branches can still traverse through `current`:
    ```csharp
    public static int CountAllSimplePaths(IReadOnlyList<int>[] adj, int source, int destination)
    {
@@ -534,10 +308,10 @@ Every Principal engineer must be able to write and reason about the core graph t
    }
    ```
    *(Note: if the graph is guaranteed to be a **DAG**, paths cannot cycle and we can memoize `int[] memo` at each node to count all paths in strict $O(V + E)$ time instead of exponential path enumeration!)*
-4. **Directed Cycle Detection (3-Color DFS State)**: In a **Directed Graph**, simply seeing an already-`visited` node during DFS does *not* mean there is a cycle (two diamond paths `A -> B -> D` and `A -> C -> D` both visit `D` without any cycle!). To detect a directed cycle, each vertex maintains **3 states** (or two boolean arrays `visited[]` and `stackFlag[]` as in `Graph.md`):
+4. **Directed Cycle Detection (3-Color DFS State)**: In a **Directed Graph**, simply seeing an already-`visited` node during DFS does *not* mean there is a cycle (two diamond paths `A -> B -> D` and `A -> C -> D` both visit `D` without any cycle!). To detect a directed cycle, each vertex maintains **3 states**:
    - `0 = Unvisited (White)`
-   - `1 = Visiting / Currently on Recursion Stack (Gray / stackFlag = true)`
-   - `2 = Completely Explored (Black / visited = true, stackFlag = false)`
+   - `1 = Visiting / Currently on Recursion Stack (Gray)`
+   - `2 = Completely Explored (Black)`
    **A directed graph contains a cycle if and only if DFS encounters an edge pointing to a vertex currently in state `1 (Visiting / On Stack)` (a back-edge)!**
 5. **Topological Sort and Task Scheduling (`DAG`, $O(V + E)$)**: Given $N$ tasks labeled `0 .. N-1` with prerequisite pairs `(U, V)` where directed edge $U \rightarrow V$ means *"$U$ must complete before $V$ can be scheduled,"* a **Topological Ordering** is a linear sequence of all vertices where every prerequisite appears before its dependents.
    While you can compute a topological sort on an acyclic graph by running DFS and pushing each vertex onto a stack **only after all of its descendants have finished (`post-order reversal`)**, **Kahn's In-Degree Algorithm** is far superior in production because it is iterative (never overflows the call stack on deep DAGs), naturally exposes **parallel execution waves/stages**, and **solves Task Scheduling feasibility (`TopologicalOrder.Count == N`) by detecting cycles automatically**:

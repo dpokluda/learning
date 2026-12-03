@@ -19,6 +19,13 @@ GFS (and subsequently HDFS) threw out POSIX compatibility and started from four 
 3. **Mutations are almost exclusively sequential appends, not random overwrites**: Once written, files are rarely modified in place; workloads consist of large streaming sequential writes (appending new data) and large streaming reads (plus occasional small random reads in indexed files like SSTables).
 4. **Sustained aggregate bandwidth matters more than single-request latency**: Streaming terabytes of data at maximum network and disk throughput takes priority over shaving a millisecond off an individual seek.
 
+### Where GFS, HDFS, and Chubby Sit in CAP (`CP` vs Relaxed Append Consistency)
+
+Before diving into chunk mechanics, it helps to place all three systems accurately in the CAP design space right up front:
+- **Chubby and ZooKeeper are strictly linearizable (`CP`)**: A 5-node Paxos/Zab cell elects a single master and rejects operations on any minority partition rather than serving stale locks or split-brain configuration.
+- **GFS and HDFS have a `CP` metadata plane and `Write-All` replica durability, not `AP` availability**: Unlike masterless `AP` rings (Module 16), a GFS Master or HDFS NameNode is a single authoritative coordinator (elected via Chubby/ZooKeeper), and a chunk write only succeeds when **all replicas** in the pipeline acknowledge it (`Write-All / Read-Any`). If the Master is unreachable or a write pipeline fails to reach all assigned replicas, the client cannot simply write to an arbitrary surrogate node without Master involvement.
+- **Original GFS (2003) has relaxed data-plane consistency, whereas HDFS and BigTable are strictly `CP`**: When a write or concurrent `Record Append` fails on one GFS secondary replica, the client retries the mutation, which can leave chunk replicas with **padded holes or duplicate records at different byte offsets** (*at-least-once, relaxed consistency*). **HDFS** eliminated this divergence by enforcing strict **Single-Writer, Write-Once-Read-Many (WORM)** so all replicas of a closed block are byte-identical (`CP`). Similarly, **BigTable** (Module 16) achieves strict single-row `CP` over GFS by having a single Chubby-leased Tablet Server write immutable, single-writer **SSTable** files to GFS.
+
 To exploit those assumptions with the simplest possible control plane, a GFS cluster (and an HDFS cluster) consists of three components[^gfs-2003][^hdfs-2010]:
 
 ```
@@ -65,8 +72,10 @@ In a traditional file system, a block size is `4 KB`; why did GFS choose a chunk
 Now look at the flip side, which is a classic Principal design review question (**The Small-File Problem**):
 Suppose a team naively stores **100 million individual 1 KB JSON files** directly in GFS or HDFS (`100 GB` of actual data; less than one laptop SSD!).
 Even though a 1 KB file only uses 1 KB of disk space on the ChunkServer (because chunks are stored as lazy Linux files that allocate blocks on demand), **every single file and its chunk still consumes ~150 bytes of metadata in Master/NameNode RAM** (`100,000,000 * 150 B ~ 15 GB` of heap objects) and forces the Client to make a separate metadata RPC to the Master for every 1 KB read!
-The NameNode runs out of RAM and GC-thrases to death while the cluster's disks are 99.9% empty.
+The NameNode runs out of RAM and GC-thrashes to death while the cluster's disks are 99.9% empty.
 Whenever you have millions of small objects on top of GFS/HDFS, you **must pack them into large container files**; which is the exact reason Google built **SSTables and BigTable** (Module 16) on top of GFS!
+Instead of creating one GFS file per small record, an LSM engine buffers small records in memory (`MemTable`, sorted by key, backed by a single sequential write-ahead log on GFS) and flushes them sequentially into a **single large, multi-chunk immutable SSTable file** with a block index at the tail.
+That way, the GFS Master only tracks a handful of huge SSTable files in RAM, while clients use the SSTable's internal index to read individual small records in a single offset read.
 
 ### Master Crash Recovery: Persisting Namespace vs Discovering Locations
 
@@ -100,24 +109,11 @@ Examine the two mechanisms that make this fast and safe:
 - **Network-Topology-Aware Pipelined Data Push**: Notice that in Step 3, the Client does **not** fan out three separate copies of a 10 MB write over its own outbound NIC (which would divide client egress bandwidth by 3), nor does the Primary act as a star bottleneck. Instead, the Client pushes the stream once to the closest replica, which immediately pipelines the incoming TCP stream to the next closest replica in the rack before the full payload has even finished arriving.
 - **Primary-Chunk Lease Mutation Ordering**: To ensure that concurrent writes to the same chunk are applied in the **exact same byte order** on all 3 replicas without asking the central Master to sequence every write, the Master grants a **60-second chunk lease** (Module 04) to one replica, called the **Primary**. The Primary alone assigns the serial order for all mutations to that chunk during its lease.
 
-### Why GFS Created "Atomic Record Append" (and Why HDFS Dropped It for WORM)
+### Concurrent Appends in GFS vs Single-Writer WORM in HDFS
 
-Suppose 50 MapReduce workers are concurrently appending output records to the same shared GFS file.
-If workers used standard positional writes (`Write(file, offset, data)`), they would either overwrite each other's bytes at the same `offset` or require a slow distributed lock on every write.
-Instead, GFS invented **`Record Append`**[^gfs-2003]:
-- The client sends only the `data` payload (up to 1/4 of the 64 MB chunk size, i.e., `<= 16 MB`) **without specifying a file offset**.
-- The **Primary ChunkServer** checks if appending the record would cause the current chunk to exceed 64 MB:
-  - If so, the Primary pads the remainder of the current 64 MB chunk to full capacity, tells the Secondaries to do the same, and replies to the client: *"Retry on the next chunk!"*
-  - If it fits, the Primary atomically chooses the current end-of-chunk **offset**, appends the data, instructs all Secondaries to write the record at that **exact same byte offset**, and returns the chosen `offset` to the client.
-
-Now ask: **what happens if a `Record Append` succeeds on the Primary and Secondary B, but fails/times out on Secondary C?**
-GFS does **not** roll back the write on A and B!
-Instead, it returns an error to the client, and the client **retries the `Record Append`**.
-As a result, the retried record is appended again (possibly in a new chunk or after padding), meaning **replicas of the same chunk are NOT byte-for-byte identical**: one replica may have a duplicate record or a padded hole where the failed write occurred!
-GFS calls this **relaxed consistency ("defined interspersed with inconsistent")**: it guarantees that every record is written **at least once atomically as a contiguous byte unit (`at-least-once semantics`)**, and relies on the GFS Client Library and reader applications to embed **record checksums and unique record IDs** to skip padding and filter out duplicate records at read time[^gfs-2003].
-
-After years of operational experience showing that handling byte-divergent replicas and duplicate record fragments was painful for upstream applications, **HDFS simplified the contract to strict Single-Writer, Write-Once-Read-Many (WORM)** (and Google's next-generation file system, Colossus, similarly tightened replication consistency)[^hdfs-2010].
-In HDFS, only one writer may hold a lease to create or append to a file at a time, and replicas remain strictly byte-identical.
+GFS allowed multiple MapReduce workers to append concurrently to the same file via **`Record Append`**: the client sent only the data payload (without an offset), and the **Primary ChunkServer** picked the atomic end-of-chunk offset and told the Secondaries to write at that exact offset[^gfs-2003].
+However, if a write failed on one Secondary, the client retried the append, leaving padded holes or duplicate records across replicas (`at-least-once` relaxed consistency that readers had to deduplicate via checksums and record IDs).
+To avoid that application-level complexity, **HDFS simplified the model to strict Single-Writer, Write-Once-Read-Many (WORM)**: only one writer may hold a lease to create or append to a file at a time, keeping all replicas strictly byte-identical[^hdfs-2010].
 
 ---
 
@@ -148,19 +144,12 @@ A **Chubby cell** consists of **5 replicas** that use **Paxos** (Module 04) to e
   ```
   Notice why Step 3 & 4 use an **Event Watch** instead of aggressive polling: 100 standby servers wait passively for Chubby to push an invalidation/deletion event when the old leader's session expires. (In **Apache ZooKeeper**, where nodes can create **Sequential Ephemeral ZNodes** `/locks/leader-00001`, `/locks/leader-00002`, each waiting follower sets a watch **only on the immediately preceding sequence number `N-1`** rather than all 100 followers watching node `00001`, completely eliminating the 100-node wakeup **herd effect** when the leader dies![^zookeeper-2010])
 
-### KeepAlive Long-Polling, Client Caching, and the "Jeopardy" Grace Period
+### Consistent Client Caching and Sequencer Fencing Tokens
 
-Because thousands of clients read small configuration files from a 5-node Chubby cell, Chubby relies on **aggressive, strictly consistent client-side caching**[^chubby-2006]:
-1. Clients cache file contents and metadata in memory under a **time-bounded lease** granted by the Chubby Master.
-2. Whenever a writer wants to update a file or lock, the Chubby Master **blocks the write** until it sends **cache invalidation notifications** to every client caching that file and either receives their invalidation ACKs or waits for their read leases to expire; guaranteeing **linearizable reads from the local client cache**!
-3. **KeepAlive Long-Polling**: Instead of bombarding the Master with short heartbeat packets, a Chubby client sends a `KeepAlive` RPC immediately, and the Chubby Master **holds the `KeepAlive` request open (Long-Polling, Module 10)** until right before the client's lease expires; unless the Master needs to push a cache invalidation or watch event, in which case it replies immediately!
-4. **The Jeopardy Grace Period**: What happens if the Chubby Master itself crashes and the 5-node cell takes 12 seconds to elect a new Paxos Master, causing a client's local lease timer to hit zero? Instead of immediately crashing all 10,000 client applications in the datacenter, the Chubby client library enters a special state called **Jeopardy** when its local lease expires, extending a **45-second grace period** while freezing cached reads and trying to contact the newly elected Chubby Master. If the new Master responds within the 45-second Jeopardy window and confirms the session was not invalidated, the client resumes transparently with zero application disruption!
-
-### Chubby Sequencers (Fencing Tokens in Action)
-
-Finally, because Chubby locks are **advisory** by default, how does Chubby prevent a paused zombie lock holder (Module 04) from corrupting a downstream file server after losing its lock?
-A lock holder can request a **Sequencer** from Chubby: an opaque byte string containing the lock name, lock acquisition mode, and the **64-bit monotonic lock generation number**[^chubby-2006].
-The client passes this Sequencer on every write to the storage server, which validates it either by comparing the generation number directly or by calling `Chubby.CheckSequencer()`!
+Because thousands of clients read small configuration files from a 5-node Chubby cell, Chubby relies on **lease-backed client-side caching**[^chubby-2006]:
+- Clients cache file contents and lock status in memory under a time-bounded lease maintained via long-polled `KeepAlive` calls.
+- Whenever a writer updates a file, the Chubby Master **blocks the write** until it invalidates the cached copies on every client holding a lease (or waits for their leases to expire), providing **linearizable reads directly from local client RAM**.
+- Finally, because locks are advisory, Chubby issues a **Sequencer** (a string containing a 64-bit monotonic **fencing token**, Module 04) that lock holders pass to downstream storage servers so zombie leaders wake-ups are rejected!
 
 ---
 

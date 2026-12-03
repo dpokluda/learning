@@ -96,131 +96,27 @@ Inside each Column Chunk, Parquet applies lightweight CPU encodings tailored to 
 - **Run-Length Encoding (`RLE`) & Bit-Packing Hybrid**: When rows are sorted or clustered by `TenantId` or `EventType`, the integer dictionary IDs repeat in long runs (`[0, 0, 0, ..., 0]` 50,000 times). **RLE** compresses that 50,000-element run into a single pair `(Value = 0, Count = 50000)` in **8 bytes total**! When values alternate without long runs, the hybrid encoder packs integers using the exact minimum bit width $\lceil \log_2(\text{MaxVal} + 1) \rceil$ (**Bit-Packing**).
 - **Delta Encoding (`DELTA_BINARY_PACKED` for timestamps and monotonic IDs)**: Instead of storing 64-bit millisecond timestamps `[1700000001000, 1700000001005, 1700000001012]`, Delta Encoding stores the base value `1700000001000` followed by the frame-of-reference deltas `[+5, +7]`, which fit in 4 bits each!
 
-### 2. Dremel Nested Data Representation (`Definition Levels` and `Repetition Levels`)
+### 2. Shredding Nested JSON/Protobuf (`Dremel` Levels) and Predicate Pushdown (`Min/Max` + `Bloom Filters`)
 
-Cloud telemetry and policy payloads are rarely flat CSV tables; they are deeply nested JSON or Protobuf trees containing optional fields and repeated arrays (for example, `Device.NetworkInterfaces[].IpAddresses[]`).
-How does Parquet shred an arbitrary nested tree into flat columns without losing the ability to reconstruct which element belonged to which nested array?
-Parquet uses the algorithm from Google's seminal **Dremel (BigQuery) paper (Melnik et al., 2010)**[^dremel-paper]: alongside each leaf column value, Parquet stores two tiny integer levels (typically 1 to 3 bits each, RLE-compressed):
-- **Definition Level (`D-Level`)**: Counts how many optional/nullable ancestor fields along the schema path from the root to this leaf are actually *defined (non-null)*. If the maximum possible definition depth of `Device.Config.ProxyUrl` is $D_{\max} = 2$:
-  - `D = 2` means the leaf value itself is present (so the value is stored in the data page).
-  - `D = 1` means `Device.Config` exists, but `ProxyUrl` is `null`.
-  - `D = 0` means `Device.Config` itself was `null`! (Notice that no null placeholder bytes are needed in the value stream; `D < D_max` encodes the exact level at which the null occurred!)
-- **Repetition Level (`R-Level`)**: For repeated lists (`Tags[]` or `Interfaces[].Ips[]`), indicates **at which repeated field depth a new list element started** (`R = 0` means this value starts a brand-new top-level record; `R = 1` means it is a new element in the outer array of the same record; `R = 2` means it is a next element in the inner nested array).
+How does Parquet store nested JSON or Protobuf structures (such as `Device.Interfaces[].IpAddresses[]`) in flat columns without losing which element belonged to which parent record or array?
+Using Google's **Dremel** technique[^dremel-paper], Parquet stores two tiny RLE-compressed integer tags alongside each leaf value: a **Definition Level** (recording how many optional parent fields along the path were non-null, so `null` values take zero value bytes) and a **Repetition Level** (recording which nested array depth started a new list item).
 
-### 3. Min/Max Statistics and Bloom Filter Predicate Pushdown (Skipping 99% of I/O)
-
-Look back at the Parquet File Footer diagram.
-For every Row Group and every Column Chunk (and every Data Page via the Column Index), the footer records **`MinValue`**, **`MaxValue`**, and **`NullCount`**; and for high-cardinality equality columns (`DeviceId`, `UserId`, `TraceId`), modern Parquet writers embed a **Split-Block Bloom Filter** (Module 09) per column chunk[^parquet-spec]!
-
-Trace what happens when a query asks for `WHERE event_time BETWEEN '14:00' AND '14:05' AND device_id = 'dev-99182'`:
-1. **Row-Group Min/Max Pruning**: The reader inspects the Footer's `Min/Max` statistics for `event_time`. If Row Group 0 has `[Min = 08:00, Max = 08:59]`, the query engine knows with 100% mathematical certainty that **zero rows in Row Group 0 can match `14:00..14:05`**, skipping the entire 256 MB Row Group without issuing a single disk read!
-2. **Bloom Filter Pruning**: Suppose Row Group 14 covers `14:00..14:59` (`Min/Max` overlaps!), so `event_time` cannot prune it. What about `device_id = 'dev-99182'`? Because `device_id` is a random GUID, every Row Group has `Min = "0000..."` and `Max = "ffff..."` (`Min/Max` is useless on random GUIDs unless sorted!). However, the reader fetches the 128 KB **Column-Chunk Bloom Filter** for `device_id` in Row Group 14: if `BloomFilter.MightContain("dev-99182")` returns `false` (remember from Module 09: **zero false negatives!**), the reader skips decompressing the entire 256 MB Row Group 14 too!
-
-Let us write out a clean, verifiable C# implementation of a **Columnar RLE + Dictionary Encoder** and a **Row-Group Min/Max + Bloom Filter Predicate Pushdown Scanner**:
+Even more important for interviews is how Parquet skips **99% of disk I/O** before decompressing any pages (**Predicate Pushdown**)[^parquet-spec]:
+1. **Row-Group `Min/Max` Statistics Pruning**: The File Footer stores `[MinValue, MaxValue]` for every column in every Row Group. For a query like `WHERE event_time BETWEEN '14:00' AND '14:05'`, if Row Group 0 has `[Min = 08:00, Max = 08:59]`, the reader skips the entire 256 MB Row Group without reading it from disk.
+2. **Column-Chunk Bloom Filter Pruning**: What if the query filters on a high-cardinality random GUID (`WHERE device_id = 'dev-99182'`)? Because random GUIDs span `"0000..."` to `"ffff..."` in every Row Group, `Min/Max` bounds always overlap and prune `0%` of files! Modern Parquet writers embed a **Bloom Filter** (Module 09) per column chunk: if `!bloomFilter.MightContain("dev-99182")` (zero false negatives), the reader skips the entire Row Group without decoding a single data page:
 
 ```csharp
-public sealed class ColumnarRleDictionaryChunk
+public bool CanRowGroupMatchEquality(string targetValue)
 {
-    private readonly List<string> _dictionary = new List<string>();
-    private readonly List<(int DictId, int RunLength)> _rleRuns = new List<(int, int)>();
-    private readonly HashSet<uint> _bloomBits = new HashSet<uint>();
-
-    public string? MinValue { get; private set; }
-    public string? MaxValue { get; private set; }
-    public int TotalRowCount { get; private set; }
-    public int DistinctCount => _dictionary.Count;
-    public int CompressedRunCount => _rleRuns.Count;
-
-    public void EncodeColumn(ReadOnlySpan<string> values)
+    // 1. Fast Min/Max boundary check from the Parquet Footer
+    if (string.CompareOrdinal(targetValue, MinValue) < 0 ||
+        string.CompareOrdinal(targetValue, MaxValue) > 0)
     {
-        Dictionary<string, int> dictIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        foreach (string val in values)
-        {
-            if (MinValue is null || string.CompareOrdinal(val, MinValue) < 0)
-            {
-                MinValue = val;
-            }
-
-            if (MaxValue is null || string.CompareOrdinal(val, MaxValue) > 0)
-            {
-                MaxValue = val;
-            }
-
-            if (!dictIndex.TryGetValue(val, out int id))
-            {
-                id = _dictionary.Count;
-                _dictionary.Add(val);
-                dictIndex[val] = id;
-                _bloomBits.Add(HashString(val) % 4096u);
-            }
-
-            if (_rleRuns.Count > 0 && _rleRuns[^1].DictId == id)
-            {
-                _rleRuns[^1] = (id, _rleRuns[^1].RunLength + 1);
-            }
-            else
-            {
-                _rleRuns.Add((id, 1));
-            }
-
-            TotalRowCount++;
-        }
+        return false; // Pruned by Min/Max stats!
     }
 
-    // Returns false if Predicate Pushdown proves the value CANNOT exist in this Row Group
-    // WITHOUT decoding any RLE runs!
-    public bool CanRowGroupMatchEquality(string targetValue)
-    {
-        if (TotalRowCount == 0 || MinValue is null || MaxValue is null)
-        {
-            return false;
-        }
-
-        // 1. Min/Max Range Check
-        if (string.CompareOrdinal(targetValue, MinValue) < 0 ||
-            string.CompareOrdinal(targetValue, MaxValue) > 0)
-        {
-            return false;
-        }
-
-        // 2. Bloom Filter Check (0% false negatives)
-        uint bit = HashString(targetValue) % 4096u;
-        return _bloomBits.Contains(bit);
-    }
-
-    public int CountMatchesDecoded(string targetValue, out bool wasSkippedByPushdown)
-    {
-        if (!CanRowGroupMatchEquality(targetValue))
-        {
-            wasSkippedByPushdown = true;
-            return 0;
-        }
-
-        wasSkippedByPushdown = false;
-        int matches = 0;
-        foreach ((int dictId, int runLength) in _rleRuns)
-        {
-            if (string.Equals(_dictionary[dictId], targetValue, StringComparison.Ordinal))
-            {
-                matches += runLength;
-            }
-        }
-
-        return matches;
-    }
-
-    private static uint HashString(string text)
-    {
-        uint h = 2166136261u;
-        foreach (char c in text)
-        {
-            h ^= c;
-            h *= 16777619u;
-        }
-
-        return h;
-    }
+    // 2. If inside [Min, Max], check the Column-Chunk Bloom Filter (0% false negatives)
+    return _bloomFilter.MightContain(targetValue);
 }
 ```
 

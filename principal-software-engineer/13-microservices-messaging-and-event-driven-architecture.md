@@ -27,43 +27,29 @@ As Richard Rodger formulates the general architectural principle in *The Tao of 
 
 ---
 
-## 2. The 2x2 message interaction matrix, pattern-matched routing, and transport independence
+## 2. Consumed commands (Queues) vs Observed events (Pub/Sub) and schema evolution
 
-In *The Tao of Microservices*, every microservice interaction is classified along two orthogonal axes[^rodger-tao]:
-1. **Synchronous vs Asynchronous** (diagrammed as a **solid line** vs a **dashed line**): Does the sender expect a direct reply?
-2. **Consume vs Observe** (diagrammed as a **filled arrowhead** vs an **open arrowhead**): Is the message **consumed** by a single worker from a queue (so other instances do not process it), or **observed** as a broadcast event by any number of independent subscribers?
+Every service-to-service interaction falls into one of four combinations along two axes[^rodger-tao][^hohpe-eip]:
+1. **Synchronous vs Asynchronous**: Does the caller block waiting for an immediate response, or continue as soon as the message is handed off?
+2. **Consumed (Command Queue) vs Observed (Pub/Sub Event)**: Is the message **consumed** by a single worker from a shared queue so the job runs once, or **observed** as a broadcast fact by any number of independent subscribers?
 
-| Interaction quadrant | Diagram notation | Classic realization | Architectural use case |
+| Interaction style | Delivery model | Classic realization | Architectural use case |
 | --- | --- | --- | --- |
-| **Synchronous + Consumed** | `A -----> B` (solid, filled) | HTTP REST / gRPC call through a load balancer to one instance of Service B. | Querying current state or executing an inline validation gate. |
-| **Asynchronous + Consumed** | `A - - -> B` (dashed, filled) | Point-to-point Queue (**Competing Consumers** pattern on Service Bus / SQS / RabbitMQ). | Offloading background commands (e.g., `GenerateDeltaFirmwarePackage`) to a worker pool where each job runs once. |
-| **Asynchronous + Observed** | `A - - ->> B, C` (dashed, open) | **Publisher-Subscriber (Pub/Sub)** topic/event stream (Kafka, Event Grid, SNS). | Announcing domain facts (`RolloutCompletedEvent`) that Auditing, Billing, and Analytics observe independently. |
-| **Synchronous + Observed** | `A ---->> B, C` (solid, open) | Scatter-Gather / Webhook broadcast with aggregated replies. | Asking multiple policy/rule engines if an action is permitted and combining their votes. |
+| **Synchronous + Consumed** | 1-to-1 RPC | HTTP REST / gRPC call through a load balancer to one instance of Service B. | Querying current state or executing an inline validation gate. |
+| **Asynchronous + Consumed** | Point-to-Point Queue | **Competing Consumers** on a queue (Service Bus, SQS, RabbitMQ). | Offloading background commands (e.g., `GenerateDeltaFirmwarePackage`) to a worker pool where each job runs once. |
+| **Asynchronous + Observed** | Publish-Subscribe (Pub/Sub) | Event stream / topic (Kafka consumer groups, Event Grid, SNS). | Announcing domain facts (`RolloutCompletedEvent`) that Auditing, Billing, and Analytics observe independently without the sender knowing who is listening. |
+| **Synchronous + Observed** | Scatter-Gather | Parallel fan-out RPC / webhook broadcast with aggregated replies. | Asking multiple policy/rule engines if an action is permitted and combining their votes. |
 
-### Pattern-Matched Routing and Transport Independence
+### Decoupling Services and Evolving Message Schemas Safely
 
-Why do traditional object-oriented microservices become a tangled web of dependencies?
-Because Service A hardcodes the network address (`https://billing-service.internal/v2/charge`) and exact DTO contract of Service B, requiring Service A to know *who* needs its messages and *where* they live.
+In a well-designed event-driven system, a producer publishing `RolloutCompletedEvent` does not hardcode downstream service URLs (`BillingService`, `AuditService`, `NotificationService`); it publishes the event to a topic or message bus, and new subscribers can attach or routing rules can evolve (for example, routing `region: "eu"` messages to an EU-specific worker pool) without modifying the producer[^rodger-tao].
 
-Rodger proposes a cleaner mental model: **treat every message simply as a document of key-value pairs, and route messages by pattern matching on their properties inside a thin Message Abstraction Layer**[^rodger-tao]:
+To deploy producers and consumers independently without lockstep version upgrades, enforce **Postel's Law (the Robustness Principle)** on every message contract:
+> *"Be conservative in what you send, and liberal in what you accept."*
 
-```
-Outbound Message Document: { "role": "rollout", "cmd": "evaluate", "region": "eu", "tier": "critical" }
-                                              |
-                        [ Pattern-Matching Message Abstraction Layer ]
-                        (Matches most-specific key subset first!)
-                         /                    |                     \
-  Rule 1: {role:rollout, cmd:evaluate,      Rule 2: {role:rollout,   Observed Rule: {role:rollout}
-           region:eu, tier:critical}                 cmd:evaluate}           |
-                 |                                        |                  v
-                 v                                        v           [ Audit Logger ]
-     [ EU Critical Rollout Engine ]          [ Default Rollout Engine ]
-```
-
-Look at the architectural leverage this buys you:
-- **Zero hardcoded topology in business code**: A microservice views the outside world simply as a universe from which it receives matching messages and to which it emits messages. It has no knowledge of the network addresses, transport protocols (HTTP vs AMQP vs Kafka vs in-memory test bus), or identities of other services (**Transport Independence**).
-- **Zero-downtime feature extension and strangler migration**: Need to intercept `tier: critical` European rollouts and route them to a new specialized microservice while leaving standard rollouts on the existing service? You add one more specific pattern rule (`{role: rollout, cmd: evaluate, region: eu, tier: critical}`) to the routing configuration without touching a single line of code in the sender or the existing receiver!
-- **Postel's Law for Schema Evolution**: Because the Message Abstraction Layer is one of the very few shared libraries across an organization (maintained by a small core group of senior engineers), services avoid lockstep version upgrades by obeying **Postel's Law (the Robustness Principle)**: *"Be conservative (strict) in what you emit, and liberal (tolerant of unknown extra fields) in what you accept"*[^rodger-tao].
+In practice:
+- **Never rename or change the type of an existing field in place**; add new optional fields with safe defaults.
+- **Configure JSON/Protobuf deserializers to ignore unknown fields** so adding a new field in a producer never crashes older consumers that have not been redeployed yet.
 
 ---
 

@@ -191,11 +191,10 @@ The downside of 2PL is operational tail latency: one slow analytical query holdi
 
 ### Optimistic Concurrency Control on MVCC: Serializable Snapshot Isolation (SSI)
 
-Introduced by Cahill et al. (2008) and implemented as the `SERIALIZABLE` engine in **PostgreSQL** and **CockroachDB**[^cahill-ssi-2009], **Serializable Snapshot Isolation (SSI)** runs on top of lock-free **MVCC**:
-- Every write creates a new version of a tuple tagged with `xmin` (creating transaction ID) and `xmax` (deleting/updating transaction ID).
-- Readers never block writers and writers never block readers; every transaction reads from its consistent point-in-time snapshot.
-- In the background, the SSI engine tracks **rw-antidependencies** (where Transaction $T_1$ reads a row or index predicate range via lightweight `SIREAD` locks, and a concurrent Transaction $T_2$ modifies that range after $T_1$'s snapshot).
-- Whenever a dangerous structure of rw-antidependencies forms between concurrent transactions before commit, the database aborts one of the transactions at `COMMIT` time with `SQLSTATE 40001 (serialization_failure)`.
+Implemented as the `SERIALIZABLE` engine in **PostgreSQL** and **CockroachDB**[^cahill-ssi-2009], **Serializable Snapshot Isolation (SSI)** runs on top of lock-free **MVCC**:
+- Instead of overwriting a row in place, every update creates a new versioned copy of the row tagged with the transaction ID that created or superseded it.
+- **Readers never block writers, and writers never block readers**: every transaction reads from its consistent point-in-time snapshot.
+- To catch **Write Skew** without blocking readers, the database records which rows or index ranges each active transaction read. At `COMMIT` time, if another concurrent transaction modified data that your transaction read as the premise for its write (as in the Alice and Bob on-call example), the database aborts one of the transactions with a serialization conflict so the caller can retry cleanly.
 
 SSI gives you the best of both worlds for low-to-moderate contention workloads: read-only queries never block and never lock out writers, while Write Skew and Phantoms are caught deterministically at commit time.
 

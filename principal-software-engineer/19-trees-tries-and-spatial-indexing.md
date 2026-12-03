@@ -83,7 +83,7 @@ Every recursive or iterative algorithm on a binary tree reduces to one of four c
     4   5             * BFS / Level-Order (by depth):   [1] -> [2, 3] -> [4, 5] (Minimum depth / level averages)
 ```
 
-Let us connect these four traversals to the complete family of classic binary tree algorithms and structural transformations from `Tree.md`:
+Let us connect these four traversals to the classic binary tree interview operations and structural transformations:
 
 ### 1. Iterative In-Order Traversal with an Explicit Stack ($O(N)$ Time, $O(H)$ Space)
 
@@ -174,7 +174,7 @@ Notice why `StitchInOrder(curr.Right)` remains safe after mutating `curr.Left` a
 
 ### 4. Printing the Tree Perimeter (Boundary Traversal in Counter-Clockwise Order)
 
-Given a binary tree, **Print Tree Perimeter (Boundary Traversal)** outputs the outer perimeter of the tree counter-clockwise starting from the root: first the **left boundary** top-down, then all **leaf nodes** left-to-right, and finally the **right boundary** bottom-up (in reverse order), without duplicating the root or the corner leaves where boundaries meet:
+Given a binary tree, **Boundary Traversal** outputs the outer perimeter counter-clockwise starting from the root: first the **left boundary** top-down (`curr = curr.Left ?? curr.Right`), then all **leaf nodes** left-to-right (via DFS), and finally the **right boundary** bottom-up (pushed onto a stack as you walk `curr = curr.Right ?? curr.Left` so they pop in reverse order):
 
 ```
             1                Perimeter order: [1, 2, 4, 7, 8, 9, 6, 3]
@@ -186,78 +186,7 @@ Given a binary tree, **Print Tree Perimeter (Boundary Traversal)** outputs the o
          7   8     9
 ```
 
-The secret to writing a bug-free boundary traversal is **explicitly excluding leaf nodes from the left-boundary and right-boundary passes** so the corner leaves are emitted once during the leaf pass:
-
-```csharp
-public static IReadOnlyList<int> GetTreePerimeter(TreeNode? root)
-{
-    List<int> perimeter = new List<int>();
-    if (root is null)
-    {
-        return perimeter;
-    }
-
-    static bool IsLeaf(TreeNode n) => n.Left is null && n.Right is null;
-
-    perimeter.Add(root.Val);
-    if (IsLeaf(root))
-    {
-        return perimeter;
-    }
-
-    // 1. Left boundary top-down (excluding root and excluding leaves)
-    TreeNode? curr = root.Left;
-    while (curr is not null)
-    {
-        if (!IsLeaf(curr))
-        {
-            perimeter.Add(curr.Val);
-        }
-
-        curr = curr.Left ?? curr.Right;
-    }
-
-    // 2. All leaf nodes left-to-right via Preorder/Inorder DFS
-    void CollectLeaves(TreeNode? node)
-    {
-        if (node is null)
-        {
-            return;
-        }
-
-        if (IsLeaf(node))
-        {
-            perimeter.Add(node.Val);
-            return;
-        }
-
-        CollectLeaves(node.Left);
-        CollectLeaves(node.Right);
-    }
-
-    CollectLeaves(root);
-
-    // 3. Right boundary bottom-up (collected on a stack to reverse, excluding root and leaves)
-    Stack<int> rightBoundary = new Stack<int>();
-    curr = root.Right;
-    while (curr is not null)
-    {
-        if (!IsLeaf(curr))
-        {
-            rightBoundary.Push(curr.Val);
-        }
-
-        curr = curr.Right ?? curr.Left;
-    }
-
-    while (rightBoundary.Count > 0)
-    {
-        perimeter.Add(rightBoundary.Pop());
-    }
-
-    return perimeter;
-}
-```
+The key invariant to avoid duplicates at the corners is **explicitly excluding leaf nodes (`n.Left is null && n.Right is null`) from the left-boundary and right-boundary loops** so corner leaves (`4` and `9`) are emitted only once during the middle leaf pass.
 
 ### 5. Level-Order Traversal, Minimum Depth, and Connecting All Siblings in $O(1)$ Space
 
@@ -353,7 +282,7 @@ Storing CIDR prefixes as bit strings in a binary **Radix / Multibit Trie** lets 
 ### Core Trie Algorithms: Counting Words, Enumerating All Words, and Lexicographical Trie Sort
 
 Because the children of each trie node are indexed in alphabetical order (`'a'` at index `0` through `'z'` at index `25`), **a Preorder DFS traversal of a Trie visits every stored word in strict lexicographical (alphabetical) order automatically**!
-That structural property makes the three classic challenges from `Trie.md` clean and unified:
+That structural property makes three classic Trie operations clean and unified:
 
 1. **Total Number of Words in a Trie (`CountWords`)**: Starting at `_root`, traverse all non-null child branches recursively and increment the count by `1` at every node where `node.IsEndOfWord == true`.
 2. **Find All Words in a Trie in Alphabetical Order (`GetAllWordsSorted`)**: Maintain a character buffer (or `StringBuilder`) indexed by recursion `level`: at depth `level`, write the edge character `ch` into `buffer[level]`, emit `new string(buffer, 0, level + 1)` whenever `child.IsEndOfWord` is true, and recurse to `level + 1`.
