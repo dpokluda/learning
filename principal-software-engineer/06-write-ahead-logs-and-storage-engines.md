@@ -101,10 +101,10 @@ Notice the distinction between **cyclic redundancy checks (`CRC32C` / `xxHash64`
 
 ---
 
-## 4. Storage engines under the hood: B+Trees vs LSM-Trees
+## 4. Storage engines under the hood: B+Trees, LSM-Trees, and Columnar Layouts
 
 Once a mutation is safely recorded in the WAL, how should the storage engine organize the main dataset on disk?
-Almost every transactional and analytical database in the world uses one of two indexing structures[^ddia-ch3][^petrov-dbi]:
+Transactional (`OLTP`) databases rely on two primary indexing structures—**B+Trees** and **LSM-Trees**—while analytical (`OLAP`) engines pivot the physical layout from **row-oriented** to **column-oriented** storage[^ddia-ch3][^petrov-dbi]:
 
 ### Page-Oriented Update-in-Place: The B+Tree
 
@@ -168,6 +168,35 @@ At the Principal level, you choose between B+Trees and LSM-Trees by evaluating *
 | **Space Amplification** (Disk footprint) | Moderate page fragmentation (pages are typically $50\%$ to $70\%$ full after splits/deletes). | **Smaller footprint**; immutable SSTables have zero page fragmentation and compress tightly in 64 KB blocks. |
 | **Transactional Locking** | Easy to attach row/page/range locks directly to canonical B+Tree key slots. | Harder for pessimistic locking; naturally suited to lock-free MVCC and versioned append workloads. |
 
+### Row-Oriented (`OLTP`) vs Column-Oriented (`OLAP`) Physical Layout
+
+Both B+Trees and standard LSM-Trees are **row-oriented**: all columns of a single record (`EventId, Timestamp, TenantId, DeviceId, EventType, LatencyMs, PayloadJson, ...`) are stored contiguously next to each other on disk.
+Row-oriented storage is ideal when a query fetches or updates all columns of one specific entity (`SELECT * FROM DeviceTwins WHERE DeviceId = 'dev-42'`).
+However, when an analytical query scans billions of historical records to aggregate only a few attributes (`SELECT tenant_id, COUNT(*), AVG(latency_ms) FROM audit_events WHERE event_type = 'SignInFailure' GROUP BY tenant_id`), a row store must read and decompress every 2 KB row in full just to extract 24 bytes of relevant columns—wasting over 98% of disk and network bandwidth.
+
+**Column-oriented storage** (used by analytical formats like **Apache Parquet** and **Apache ORC**, and engines like ClickHouse, DuckDB, and columnstore indexes[^ddia-ch3][^parquet-spec]) partitions the table horizontally into large **Row Groups** (e.g., `128 MB to 512 MB` / ~1 million rows) and, within each Row Group, stores all values of each column contiguously in a dedicated **Column Chunk**:
+
+```
+Row-Oriented Layout (PostgreSQL Heap / InnoDB / JSONL):
+  [T1 | SignInOk | 12 | {...2KB...}] [T1 | SignInFailure | 85 | {...2KB...}] [T2 | SignInOk | 11 | {...2KB...}]
+  * Fast point read/write of a single row; analytical scan must read past every unused 2 KB payload!
+
+Column-Oriented Layout (Apache Parquet / ColumnStore):
+  Column Chunk (Tenant):    ["T1", "T1", "T2", ...]
+  Column Chunk (EventType): ["SignInOk", "SignInFailure", "SignInOk", ...]
+  Column Chunk (LatencyMs): [12, 85, 11, ...]
+  * Analytical scan issues byte-range reads for ONLY the referenced column chunks!
+```
+
+Pivoting from row layout to column layout yields four compounding mechanical advantages for analytical scans:
+1. **Projection Pushdown (Column Pruning)**: Queries read only the byte ranges of the referenced columns, skipping unused wide columns entirely.
+2. **Columnar Encodings (`Dictionary`, `RLE / Bit-Packing`, `Delta`)**: Because a Column Chunk holds millions of adjacent values of the exact same data type, engines apply lightweight CPU encodings before general-purpose compression (`Zstd` / `Snappy`):
+   - **Dictionary Encoding** maps repeated low-cardinality strings (`TenantId`, `Region`) to compact integer IDs.
+   - **Run-Length Encoding (`RLE`) & Bit-Packing** collapses long sorted runs of identical values (`[0, 0, ..., 0]` 50,000 times) into a single `(Value = 0, Count = 50000)` pair.
+   - **Delta Encoding** stores monotonic timestamps or sequences as small frame-of-reference differences (`+5, +7`) rather than full 64-bit integers.
+3. **Predicate Pushdown (`Min/Max` Statistics + Bloom Filters)**: The file **Footer** (written at the tail of the file once all Row Groups are closed) stores `[MinValue, MaxValue]` bounds and optional **Bloom Filters** (Module 09) per Column Chunk. A reader inspects the Footer first via a tail range read and skips entire 256 MB Row Groups whenever a query filter falls outside `[MinValue, MaxValue]` (for sorted columns like timestamps) or misses the column chunk's Bloom Filter (for unsorted high-cardinality IDs like `DeviceId`).
+4. **SIMD Vectorized Execution**: Decoded column pages form contiguous primitive arrays (`long[4096]`) that CPU SIMD instructions (`AVX-2 / AVX-512`) evaluate in batches with zero per-row virtual dispatch.
+
 ---
 
 ## 5. High-Water Mark: commit index vs log end offset in replicated logs
@@ -202,7 +231,7 @@ The Leader propagates the updated `HWM` to Followers piggybacked on regular repl
 
 In **Atlas**, B+Trees and LSM-Trees are deployed where their amplification profiles match the workload:
 - **Tenant, Device Group, and Rollout Metadata (`PostgreSQL B+Tree`)**: Queries here are low-volume writes (`~500 RPS`) and high-volume transactional reads requiring predictable `< 3 ms` `p99` point lookups and unique index enforcement. B+Trees with WAL + ARIES recovery give deterministic read latency without compaction spikes.
-- **High-Velocity Device Telemetry and Audit History (`Cassandra / RocksDB LSM-Tree`)**: Ingesting `1.5 million writes/sec` of `(DeviceId, Timestamp, Metrics)` across 500 million devices would thrash a B+Tree into a wall of random 16 KB page writes. Atlas lands telemetry in an LSM-Tree engine keyed by `PartitionKey = (TenantId, DeviceIdBucket, Day)` and `ClusteringKey = Timestamp DESC`, turning 1.5M updates per second into sequential WAL appends and immutable compressed SSTables with **Time-Window Compaction Strategy (TWCS)** so entire expired daily SSTable files can be dropped in `O(1)` filesystem unlinks without tombstone scans.
+- **High-Velocity Device Telemetry and Audit History (`Cassandra / RocksDB LSM-Tree` + `Parquet` Archive)**: Ingesting `1.5 million writes/sec` of `(DeviceId, Timestamp, Metrics)` across 500 million devices would thrash a B+Tree into a wall of random 16 KB page writes. Atlas lands hot operational telemetry in an LSM-Tree engine keyed by `PartitionKey = (TenantId, DeviceIdBucket, Day)` and `ClusteringKey = Timestamp DESC`, turning 1.5M updates per second into sequential WAL appends and immutable compressed SSTables with **Time-Window Compaction Strategy (TWCS)** so entire expired daily SSTable files can be dropped in `O(1)` filesystem unlinks without tombstone scans. For long-term fleet analytics, telemetry streams are compacted into **column-oriented Apache Parquet** files on object storage, using Dictionary/RLE encoding and Footer `Min/Max` + Bloom filter pushdown to scan billions of historical events at a fraction of row-store I/O.
 
 ---
 
@@ -210,7 +239,7 @@ In **Atlas**, B+Trees and LSM-Trees are deployed where their amplification profi
 
 A storage engine's first job is **durability and integrity**: every mutation is written sequentially to an append-only **Write-Ahead Log (WAL)** with a **CRC32C checksum** and flushed via `fsync` (often batched via **Group Commit**) before commit acknowledgment.
 To keep the WAL bounded, the engine rolls closed files into immutable **Log Segments** and deletes segments older than the storage checkpoint **Low-Water Mark** (or compacts keys in place), while using the **High-Water Mark** to ensure readers never see unreplicated tail entries above the quorum commit index.
-Above the WAL, **B+Trees** optimize for predictable point and range read latency by updating fixed-size disk pages in place (managed via ARIES undo/redo recovery), whereas **LSM-Trees** optimize for massive write throughput and compression by buffering sorted writes in an in-memory **MemTable**, flushing immutable **SSTables** guarded by **Bloom filters** and **sparse indexes**, and merging them in the background via **Compaction**.
+Above the WAL, **B+Trees** optimize for predictable point and range read latency by updating fixed-size disk pages in place (managed via ARIES undo/redo recovery), **LSM-Trees** optimize for massive write throughput by buffering sorted writes in an in-memory **MemTable** and flushing immutable **SSTables** merged via background **Compaction**, and **Column-Oriented layouts (`Apache Parquet`)** optimize for analytical (`OLAP`) scans via projection pushdown, Dictionary/RLE/Delta encoding, and Row-Group `Min/Max` + Bloom filter predicate pushdown.
 
 To test your understanding before moving to Module 07, consider this changed case: suppose an engineer notices that deleting 10 million expired rows from an LSM-Tree table (such as Cassandra or RocksDB) actually caused disk usage to *increase* immediately after the `DELETE` job finished, and caused subsequent range scans over that table to become $5\times$ slower for the next two hours.
 Can you explain from first principles why deleting rows in an LSM-Tree writes **tombstones** into new SSTables rather than freeing disk space immediately, why a range scan must read and filter across all those tombstones until background compaction runs, and when a tombstone is finally safe for compaction to discard?
@@ -226,3 +255,4 @@ If that mechanism is not crystal clear, review **Section 4** before continuing.
 [^ddia-ch1]: **Tier 2: Martin Kleppmann, *Designing Data-Intensive Applications* (O'Reilly, 2017), Chapter 1**: Hardware faults, silent data corruption, and end-to-end checksumming.
 [^aries-1992]: **Tier 1: C. Mohan et al., "ARIES: A Transaction Recovery Method Supporting Fine-Granularity Locking and Partial Rollbacks Using Write-Ahead Logging" (*ACM Transactions on Database Systems*, Vol. 17, No. 1, 1992, pp. 94–162)**: The canonical Analysis, Redo, and Undo crash-recovery protocol for page-oriented storage engines.
 [^lsm-1996]: **Tier 1: Patrick O'Neil, Edward Cheng, Dieter Gawlick, and Elizabeth O'Neil, "The Log-Structured Merge-Tree (LSM-Tree)" (*Acta Informatica*, Vol. 33, No. 4, 1996, pp. 351–385)**: Original paper introducing multi-component log-structured merge trees and rolling merge compaction.
+[^parquet-spec]: **Tier 3: Apache Parquet Official Format Specification (`parquet.apache.org/docs/file-format/`)**: Hybrid Row-Group and Column-Chunk physical layout, Dictionary/RLE/Delta encodings, and Footer `Min/Max` and Bloom filter predicate pushdown.

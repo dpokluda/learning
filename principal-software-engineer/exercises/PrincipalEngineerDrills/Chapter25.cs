@@ -4,202 +4,88 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter25
 {
     [TestMethod]
-    public void Inverted_index_and_bloom_filter_prune_catalog_and_multi_criteria_ranker_selects_best_driver()
+    public void Atlas_canary_cohort_hasher_is_monotonic_as_rollout_phase_expands()
     {
-        HighSpeedApplicabilityEngine engine = new HighSpeedApplicabilityEngine();
+        // Every device included in the 1% canary must remain included when the rollout expands to 10% and 50%!
+        int countAt1Pct = 0;
+        int countAt10Pct = 0;
 
-        // Populate 1,000 unrelated catalog rules + 3 candidate drivers for hardware symbol 42:
-        List<CatalogDriverRule> catalog = new List<CatalogDriverRule>();
-        for (int i = 100; i < 1_100; i++)
+        for (int i = 0; i < 10_000; i++)
         {
-            catalog.Add(new CatalogDriverRule(
-                DriverId: $"unrelated-{i}",
-                RequiredHardwareSymbolId: i,
-                RuleAst: new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 26100),
-                FeatureScore: 1,
-                HardwareRank: 0,
-                DriverVersionSortable: 100));
+            string deviceId = $"dev-{i}";
+            bool in1 = AtlasRolloutPlane.IsDeviceInCanaryBucket("rollout-2026-11", deviceId, targetPercent: 1);
+            bool in10 = AtlasRolloutPlane.IsDeviceInCanaryBucket("rollout-2026-11", deviceId, targetPercent: 10);
+            bool in50 = AtlasRolloutPlane.IsDeviceInCanaryBucket("rollout-2026-11", deviceId, targetPercent: 50);
+
+            if (in1)
+            {
+                countAt1Pct++;
+                Assert.IsTrue(in10, "A device in the 1% cohort must remain in the 10% cohort.");
+            }
+
+            if (in10)
+            {
+                countAt10Pct++;
+                Assert.IsTrue(in50, "A device in the 10% cohort must remain in the 50% cohort.");
+            }
         }
 
-        // Candidate 1: Generic inbox driver (FeatureScore = 10)
-        catalog.Add(new CatalogDriverRule(
-            DriverId: "drv-generic",
-            RequiredHardwareSymbolId: 42,
-            RuleAst: new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 22000),
-            FeatureScore: 10,
-            HardwareRank: 2,
-            DriverVersionSortable: 500));
+        Assert.IsTrue(countAt1Pct is > 50 and < 150);
+        Assert.IsTrue(countAt10Pct is > 850 and < 1_150);
+    }
 
-        // Candidate 2: OEM certified driver v1 (FeatureScore = 1, Exact HardwareRank = 0, Version = 100)
-        catalog.Add(new CatalogDriverRule(
-            DriverId: "drv-oem-v1",
-            RequiredHardwareSymbolId: 42,
-            RuleAst: new LogicalAndNode(
-            [
-                new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 22000),
-                new AttributeCheckNode(AttributeSymbolId: 2, ComparisonOp.Equals, TargetValue: 64)
-            ]),
-            FeatureScore: 1,
-            HardwareRank: 0,
-            DriverVersionSortable: 100));
+    [TestMethod]
+    public void Priority_load_shedder_preserves_p0_rollback_traffic_when_host_utilization_is_critical()
+    {
+        Assert.IsTrue(AtlasRolloutPlane.ShouldAdmitRequest(priorityTier: 0, hostUtilization: 0.95));
+        Assert.IsFalse(AtlasRolloutPlane.ShouldAdmitRequest(priorityTier: 2, hostUtilization: 0.85));
+        Assert.IsTrue(AtlasRolloutPlane.ShouldAdmitRequest(priorityTier: 2, hostUtilization: 0.60));
+    }
+}
 
-        // Candidate 3: OEM certified driver v2 (FeatureScore = 1, Exact HardwareRank = 0, Version = 200 -> WINNER!)
-        catalog.Add(new CatalogDriverRule(
-            DriverId: "drv-oem-v2",
-            RequiredHardwareSymbolId: 42,
-            RuleAst: new LogicalAndNode(
-            [
-                new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 22000),
-                new AttributeCheckNode(AttributeSymbolId: 2, ComparisonOp.Equals, TargetValue: 64)
-            ]),
-            FeatureScore: 1,
-            HardwareRank: 0,
-            DriverVersionSortable: 200));
-
-        engine.IndexCatalog(catalog);
-
-        Dictionary<int, int> deviceAttrs = new Dictionary<int, int>
+file static class AtlasRolloutPlane
+{
+    public static bool IsDeviceInCanaryBucket(string rolloutId, string deviceId, int targetPercent)
+    {
+        if (targetPercent <= 0)
         {
-            [1] = 26100, // OsBuild
-            [2] = 64     // ArchBits
+            return false;
+        }
+
+        if (targetPercent >= 100)
+        {
+            return true;
+        }
+
+        uint hash = Hash32($"{rolloutId}:{deviceId}");
+        int bucket = (int)(hash % 100u);
+        return bucket < targetPercent;
+    }
+
+    private static uint Hash32(string text)
+    {
+        uint h = 2166136261u;
+        foreach (char c in text)
+        {
+            h ^= c;
+            h *= 16777619u;
+        }
+
+        h ^= h >> 16;
+        h *= 0x85ebca6bu;
+        h ^= h >> 13;
+        h *= 0xc2b2ae35u;
+        h ^= h >> 16;
+        return h;
+    }
+
+    public static bool ShouldAdmitRequest(int priorityTier, double hostUtilization)
+    {
+        return priorityTier switch
+        {
+            0 => hostUtilization < 0.99,
+            1 => hostUtilization < 0.90,
+            _ => hostUtilization < 0.80
         };
-
-        CatalogDriverRule? best = engine.EvaluateAndSelectBestDriver(
-            deviceHardwareSymbols: [42, 9999],
-            deviceAttributes: deviceAttrs,
-            out int evaluatedCount);
-
-        Assert.IsNotNull(best);
-        Assert.AreEqual("drv-oem-v2", best.DriverId);
-        // Only the 3 rules matching hardware symbol 42 were evaluated out of 1,003 rules!
-        Assert.AreEqual(3, evaluatedCount);
-    }
-}
-
-file enum ComparisonOp : byte
-{
-    Equals = 1,
-    GreaterThanOrEqual = 2
-}
-
-file abstract record ApplicabilityNode;
-
-file sealed record AttributeCheckNode(int AttributeSymbolId, ComparisonOp Op, int TargetValue) : ApplicabilityNode;
-
-file sealed record LogicalAndNode(IReadOnlyList<ApplicabilityNode> Children) : ApplicabilityNode;
-
-file sealed record CatalogDriverRule(
-    string DriverId,
-    int RequiredHardwareSymbolId,
-    ApplicabilityNode RuleAst,
-    int FeatureScore,
-    int HardwareRank,
-    long DriverVersionSortable);
-
-file sealed class HighSpeedApplicabilityEngine
-{
-    private readonly HashSet<int> _hardwareBloomFilter = new HashSet<int>();
-    private readonly Dictionary<int, List<CatalogDriverRule>> _invertedHardwareIndex =
-        new Dictionary<int, List<CatalogDriverRule>>();
-
-    public void IndexCatalog(IEnumerable<CatalogDriverRule> catalogRules)
-    {
-        foreach (CatalogDriverRule rule in catalogRules)
-        {
-            _hardwareBloomFilter.Add(rule.RequiredHardwareSymbolId);
-            if (!_invertedHardwareIndex.TryGetValue(rule.RequiredHardwareSymbolId, out List<CatalogDriverRule>? list))
-            {
-                list = new List<CatalogDriverRule>();
-                _invertedHardwareIndex[rule.RequiredHardwareSymbolId] = list;
-            }
-
-            list.Add(rule);
-        }
-    }
-
-    public CatalogDriverRule? EvaluateAndSelectBestDriver(
-        ReadOnlySpan<int> deviceHardwareSymbols,
-        IReadOnlyDictionary<int, int> deviceAttributes,
-        out int rulesEvaluatedCount)
-    {
-        rulesEvaluatedCount = 0;
-        CatalogDriverRule? bestMatch = null;
-
-        foreach (int hwSymbol in deviceHardwareSymbols)
-        {
-            if (!_hardwareBloomFilter.Contains(hwSymbol))
-            {
-                continue;
-            }
-
-            if (!_invertedHardwareIndex.TryGetValue(hwSymbol, out List<CatalogDriverRule>? candidates))
-            {
-                continue;
-            }
-
-            foreach (CatalogDriverRule candidate in candidates)
-            {
-                rulesEvaluatedCount++;
-                if (!EvaluateAst(candidate.RuleAst, deviceAttributes))
-                {
-                    continue;
-                }
-
-                if (bestMatch is null || IsBetterCandidate(candidate, bestMatch))
-                {
-                    bestMatch = candidate;
-                }
-            }
-        }
-
-        return bestMatch;
-    }
-
-    private static bool EvaluateAst(ApplicabilityNode node, IReadOnlyDictionary<int, int> attrs)
-    {
-        switch (node)
-        {
-            case AttributeCheckNode check:
-                if (!attrs.TryGetValue(check.AttributeSymbolId, out int actual))
-                {
-                    return false;
-                }
-
-                return check.Op switch
-                {
-                    ComparisonOp.Equals => actual == check.TargetValue,
-                    ComparisonOp.GreaterThanOrEqual => actual >= check.TargetValue,
-                    _ => false
-                };
-
-            case LogicalAndNode andNode:
-                foreach (ApplicabilityNode child in andNode.Children)
-                {
-                    if (!EvaluateAst(child, attrs))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-
-            default:
-                return false;
-        }
-    }
-
-    private static bool IsBetterCandidate(CatalogDriverRule candidate, CatalogDriverRule currentBest)
-    {
-        if (candidate.FeatureScore != currentBest.FeatureScore)
-        {
-            return candidate.FeatureScore < currentBest.FeatureScore;
-        }
-
-        if (candidate.HardwareRank != currentBest.HardwareRank)
-        {
-            return candidate.HardwareRank < currentBest.HardwareRank;
-        }
-
-        return candidate.DriverVersionSortable > currentBest.DriverVersionSortable;
     }
 }

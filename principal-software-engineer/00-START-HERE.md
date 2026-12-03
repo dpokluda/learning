@@ -10,7 +10,7 @@ You are the person during a severity-one incident who recognizes that retries wi
 And you are the technical leader who knows when a mathematically elegant design is too operationally expensive for the team to run, and can write the three-page decision record that aligns three sister organizations behind a simpler alternative.
 
 This book is organized as a single, continuous narrative across seven parts.
-It builds from the physics of networks, clocks, and consensus (Part I), up through storage engines, indexing, sharding, and probabilistic sketches (Part II), into cloud networking, caching, resiliency, microservices, and domain modeling (Part III), across the seminal production systems that proved these patterns at planet scale (Part IV), through asymptotic capacity planning and core algorithmic data structures (Part V), into Principal platform architecture, multi-tenant isolation, columnar data lakes, policy engines, testing in production, and agentic AI systems (Part VI), and finally into structured system design execution and Principal-level technical leadership (Part VII).
+It builds from the physics of networks, clocks, and consensus (Part I), up through storage engines, indexing, sharding, and probabilistic sketches (Part II), into cloud networking, caching, resiliency, microservices, and domain modeling (Part III), across the seminal production systems that proved these patterns at planet scale (Part IV), through asymptotic capacity planning and core algorithmic data structures (Part V), into Principal platform architecture, multi-tenant isolation, and agentic AI systems (Part VI), and finally into structured system design execution and Principal-level technical leadership (Part VII).
 
 ## Who this book assumes you are
 
@@ -46,7 +46,7 @@ Halve the numbers if you only read the chapters.
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [06](./06-write-ahead-logs-and-storage-engines.md) | Write-ahead logs and storage engines | WAL durability, log segmentation, CRC/hash checksums, B+Trees vs LSM-Trees/SSTables, and High-Water Marks | 3.0 h |
+| [06](./06-write-ahead-logs-and-storage-engines.md) | Write-ahead logs and storage engines | WAL durability, log segmentation, CRC/hash checksums, B+Trees vs LSM-Trees vs columnar OLAP layouts, and High-Water Marks | 3.0 h |
 | [07](./07-indexes-and-data-modeling-sql-vs-nosql.md) | Indexes and data modeling: SQL vs NoSQL | Clustered/secondary/covering indexes, index tables, materialized views, SQL vs NoSQL, and Fowler data patterns | 2.5 h |
 | [08](./08-data-partitioning-and-hashing-schemes.md) | Data partitioning and hashing schemes | Horizontal/vertical/directory sharding, hot-key mitigation, Consistent Hashing with vnodes, and Rendezvous (HRW) hashing | 2.75 h |
 | [09](./09-probabilistic-data-structures-at-scale.md) | Probabilistic data structures at scale | Bloom filters (false-positive math and optimal `k`), Count-Min Sketch (`(epsilon, delta)` bounds), and HyperLogLog | 2.5 h |
@@ -86,25 +86,22 @@ Halve the numbers if you only read the chapters.
 
 **Part V subtotal: 11.0 hours.**
 
-### Part VI: Principal Platform Architecture, Data Lakes, Policy Engines, and Production AI
+### Part VI: Principal Platform Architecture, Multi-Tenancy, and Production AI
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [22](./22-control-plane-vs-data-plane-and-cell-architectures.md) | Control plane vs data plane and cell-based architectures | Static stability, zero-dependency stamp caches (snapshot + delta queue), cell routing, shuffle sharding, and `HTTP 202` OpenAPI SDKs | 3.0 h |
-| [23](./23-multi-tenant-isolation-and-noisy-neighbor-economics.md) | Multi-tenant isolation and noisy-neighbor economics | Pool vs silo vs Customer-Hosted (`MRG`) isolation, 87% multi-tenant fan-out collapse, $78\times$ Claim-Check coalescing, and Deficit Round-Robin | 2.75 h |
-| [24](./24-columnar-storage-and-lakehouse-pipelines.md) | Columnar storage and lakehouse pipelines | Apache Parquet internals (Row Groups, Dictionary/RLE, Dremel levels, Bloom pushdown), small-file compaction, and Delta Lake / Iceberg | 2.75 h |
-| [25](./25-policy-engines-dsls-and-cross-language-runtimes.md) | Policy engines, DSLs, and cross-language runtimes | `< 30 ms` applicability & 1.4B-device driver ranking, experimentation domain grammars, OPA Rego/CEL, and `.NET + Rust` FFI (`LibraryImport`) | 3.0 h |
-| [26](./26-testing-in-production-safe-rollouts-and-kill-switches.md) | Testing in production, safe rollouts, and emergency kill-switches | Shadow consumer groups, stratified synthetic extrapolation, progressive canary rings, supply-chain security, and `< 5s` kill-switches | 2.5 h |
-| [27](./27-production-ai-and-agentic-engineering-systems.md) | Production AI and agentic engineering systems | Model Context Protocol (`MCP`), LLM-structured knowledge bases, hybrid `BM25 + Vector + Graph` RRF retrieval, and spec-driven worktree agents | 2.5 h |
+| [22](./22-control-plane-vs-data-plane-and-cell-architectures.md) | Control plane vs data plane and cell-based architectures | Static stability, zero-dependency stamp caches (snapshot + delta queue), cell routing, shuffle sharding, canary rings, kill-switches, and `HTTP 202` OpenAPI SDKs | 3.0 h |
+| [23](./23-multi-tenant-isolation-and-noisy-neighbor-economics.md) | Multi-tenant isolation and noisy-neighbor economics | Pool vs silo vs Customer-Hosted (`BYOA / MRG`) isolation, multi-tenant fan-out I/O amplification, Claim-Check batch coalescing, and Deficit Round-Robin | 2.75 h |
+| [24](./24-production-ai-and-agentic-engineering-systems.md) | Production AI and agentic engineering systems | Model Context Protocol (`MCP`), agent-ready knowledge bases, hybrid `BM25 + Vector + Graph` RRF retrieval, and spec-driven worktree agents | 2.5 h |
 
-**Part VI subtotal: 16.5 hours.**
+**Part VI subtotal: 8.25 hours.**
 
 ### Part VII: Principal Engineering Leadership, System Design, and Behavioral Execution
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [28](./28-system-design-methodology-and-architecture-reviews.md) | System design methodology and architecture reviews | Step-by-step Principal system design framework, depth vs breadth scoping, tier deep-dives, and complete worked design of Atlas | 3.0 h |
-| [29](./29-principal-leadership-and-behavioral-execution.md) | Principal leadership and behavioral execution | Technical strategy, monolith decomposition, cross-org convergence, 60-second pitch, 8 Principal STAR case studies, and reverse interviewing | 2.5 h |
+| [25](./25-system-design-methodology-and-architecture-reviews.md) | System design methodology and architecture reviews | Step-by-step Principal system design framework, depth vs breadth scoping, tier deep-dives, and complete worked design of Atlas | 3.0 h |
+| [26](./26-principal-leadership-and-behavioral-execution.md) | Principal leadership and behavioral execution | Technical strategy, monolith decomposition, cross-org convergence, 60-second pitch, 8 Principal STAR case studies, and reverse interviewing | 2.5 h |
 
 **Part VII subtotal: 5.5 hours.**
 
@@ -112,21 +109,21 @@ Halve the numbers if you only read the chapters.
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [30](./30-reference.md) | Reference: glossary, formulas, pattern tables, and bibliography | Alphabetical glossary, latency and capacity cheat sheet, pattern decision matrices, failure-mode index, and full bibliography | N/A |
+| [27](./27-reference.md) | Reference: glossary, formulas, pattern tables, and bibliography | Alphabetical glossary, latency and capacity cheat sheet, pattern decision matrices, failure-mode index, and full bibliography | N/A |
 
-**Total: 79.5 hours (roughly 75 to 80 hours of active study).**
+**Total: 71.25 hours (roughly 70 to 75 hours of active study).**
 
 ## If you only have thirty minutes
 
 If you have half an hour before a design review or interview loop and want the highest-leverage orientation possible:
 1. Read the **Core Vocabulary** table at the bottom of this file (5 minutes).
 2. Read the `## Before you move on` recaps at the end of [Module 04 (Consensus, Leases, and Split-Brain)](./04-consensus-leases-and-split-brain.md), [Module 05 (Consistency and Isolation)](./05-consistency-and-transaction-isolation-models.md), [Module 06 (WAL and Storage Engines)](./06-write-ahead-logs-and-storage-engines.md), and [Module 22 (Control Plane vs Data Plane and Cells)](./22-control-plane-vs-data-plane-and-cell-architectures.md) (10 minutes).
-3. Skim the worked architecture walkthrough and trade-off defense table in [Module 28](./28-system-design-methodology-and-architecture-reviews.md) and the formula cheat sheet in [Module 30](./30-reference.md) (15 minutes).
+3. Skim the worked architecture walkthrough and trade-off defense table in [Module 25](./25-system-design-methodology-and-architecture-reviews.md) and the formula cheat sheet in [Module 27](./27-reference.md) (15 minutes).
 
 ## The running example: the Atlas platform
 
 Abstract trade-offs only stick when they land on a concrete system with real operational teeth.
-Throughout all twenty-nine teaching modules, we thread a single running system called **Atlas**: a globally distributed, multi-tenant fleet configuration, telemetry ingestion, firmware rollout, and feature-experimentation platform serving **500 million connected edge and IoT devices** across North America, Europe, and Asia.
+Throughout all twenty-six teaching modules, we thread a single running system called **Atlas**: a globally distributed, multi-tenant fleet configuration, telemetry ingestion, firmware rollout, and feature-experimentation platform serving **500 million connected edge and IoT devices** across North America, Europe, and Asia.
 
 Atlas has four properties that force every major problem in this book to surface naturally:
 1. **Extreme scale with spiky traffic**: Half a billion devices send periodic health heartbeats (roughly 1.5 million writes per second baseline) and simultaneously pull configuration bundles and 200 MB firmware payloads whenever a critical security rollout is published (a "Patch Tuesday" thunderherd).
@@ -134,7 +131,7 @@ Atlas has four properties that force every major problem in this book to surface
 3. **Strict multi-tenant data residency and privacy**: European tenants require all customer-identifiable metadata and device logs to remain physically inside EU regions under GDPR, even when global operational dashboards aggregate anonymized fleet health.
 4. **Rich algorithmic and domain rules**: Determining which update or multivariate ML experiment applies to a connecting device requires evaluating applicability expressions, prefix-matching firmware versions in a trie, querying regional device density in a spatial Quad-Tree, and resolving package dependency DAGs via topological sort.
 
-Every module shows how its concepts apply directly to a subsystem of Atlas, and [Module 28](./28-system-design-methodology-and-architecture-reviews.md) brings all of those subsystems together into a complete end-to-end architecture review.
+Every module shows how its concepts apply directly to a subsystem of Atlas, and [Module 25](./25-system-design-methodology-and-architecture-reviews.md) brings all of those subsystems together into a complete end-to-end architecture review.
 
 ## Source tiers and what to trust
 

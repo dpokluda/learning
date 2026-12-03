@@ -4,10 +4,10 @@ In a single-tenant enterprise system, capacity planning is straightforward: one 
 In a **multi-tenant cloud platform**, tens of thousands of organizations (ranging from a developer testing a free trial with 5 devices to a global enterprise operating 20 million endpoints) share the same logical service.
 Multi-tenancy unlocks massive economies of scale by multiplexing spiky tenant workloads onto shared compute and storage pools, yet it introduces three of the nastiest engineering problems in cloud architecture:
 1. **Security, Compliance, and Cost-Attribution Boundaries**: Regulated financial, healthcare, and government customers often refuse to store their sensitive state inside a multi-tenant storage account or run evaluation code on shared multi-tenant compute, demanding physical isolation and customer-managed encryption keys (`CMK`) while still wanting a managed SaaS experience.
-2. **Multi-Tenant Fan-Out Amplification on Ingestion Pipelines**: When a streaming telemetry pipeline naively mixes events from hundreds of tenants inside the same micro-batch blob and then splits them out to per-tenant storage partitions, random I/O and lock contention can collapse throughput by **87% or more**.
+2. **Multi-Tenant Fan-Out Amplification on Ingestion Pipelines**: When a streaming telemetry pipeline naively mixes events from hundreds of tenants inside the same micro-batch blob and then flushes them out to per-tenant storage partitions on every batch, random small-file I/O, object-store metadata latency, and lock contention can collapse throughput by an order of magnitude.
 3. **Noisy-Neighbor Starvation**: Without stratified admission control and fair scheduling, a single mega-tenant triggering a bulk compliance scan or retry storm can exhaust shared worker queues and starve 10,000 smaller tenants.
 
-This module examines the **four-tier Multi-Tenancy Isolation Spectrum** (including **Customer-Hosted Compute & Storage via Managed Resource Groups**), **cross-boundary identity delegation**, the **quantitative physics of Multi-Tenant Fan-Out Amplification** (and how Claim-Check batching and tenant-tier routing achieve a **$78\times$ throughput speedup**), and **Noisy-Neighbor defense via stratified token buckets and weighted fair queuing**.
+This module examines the **four-tier Multi-Tenancy Isolation Spectrum** (from shared pools to **Customer-Hosted / Bring-Your-Own-Account [`BYOA`] Data Planes**), **cross-boundary identity delegation**, the **physics of Multi-Tenant Fan-Out Amplification** (and how Claim-Check splitting, tenant-tier batch coalescing, and memory pooling eliminate small-file I/O collapse), and **Noisy-Neighbor defense via stratified token buckets and weighted fair queuing**.
 
 > **Prerequisite:** [Module 08: Data Partitioning and Hashing Schemes](./08-data-partitioning-and-hashing-schemes.md), [Module 12: Rate Limiting, Throttling, and Resiliency](./12-rate-limiting-throttling-and-resiliency.md), and [Module 22: Control Plane vs Data Plane and Cell-Based Architectures](./22-control-plane-vs-data-plane-and-cell-architectures.md).
 
@@ -41,16 +41,16 @@ Let us compare the architectural trade-offs across all four tiers:
 | **1. Shared Pool (Logical)** | Provider subscription; shared worker pool & shared DB tables. | Every query/row carries `TenantId` in its partition key; enforced by app middleware and Row-Level Security (`RLS`). | **Lowest baseline cost** (zero idle waste), but hard to attribute exact CPU/IOPS per tenant. | Free tier, small-to-medium Standard tenants with bursty, low-volume workloads. |
 | **2. Pod / Stamp-Partitioned** | Provider subscription; shared cell compute with dedicated DB shards for large tenants. | Shuffle sharding on compute; large tenants get dedicated database partitions or Kafka topics. | Moderate cost; predictable per-shard sizing. | Growing commercial tenants needing guaranteed IOPS without full silo overhead. |
 | **3. Provider-Hosted Silo** | Provider subscription; dedicated cell/cluster per enterprise customer. | Dedicated VMs/pods and storage accounts inside the SaaS provider's cloud estate. | High fixed base cost; billed via enterprise minimum commit. | Large enterprises needing dedicated capacity but comfortable with SaaS data custody. |
-| **4. Customer-Hosted (`BYOS / Managed Resource Group`)** | **Customer's own cloud subscription!** Control plane stays in SaaS provider; Data Plane compute & storage live in customer boundary. | Physical cloud subscription boundary, customer VNet, **Customer-Managed Keys (`CMK`)**, and customer audit logs. | **100% direct cost attribution**: compute and storage I/O bill directly to the customer's cloud invoice! | Sovereign, financial, defense, or mega-scale governance workloads requiring zero data exfiltration. |
+| **4. Customer-Hosted (`BYOA / Managed Resource Group`)** | **Customer's own cloud account/subscription!** Control plane stays in SaaS provider; Data Plane compute & storage live in customer boundary. | Physical cloud account boundary, customer VNet/VPC, **Customer-Managed Keys (`CMK`)**, and customer audit logs. | **100% direct cost attribution**: compute and storage I/O bill directly to the customer's cloud invoice! | Sovereign, financial, defense, or mega-scale governance workloads requiring zero data exfiltration. |
 
-### Deep Dive into Tier 4: The Customer-Hosted (`Managed Resource Group / BYOS`) Architecture
+### Deep Dive into Tier 4: The Customer-Hosted (`BYOA / Managed Resource Group`) Architecture
 
-Look closely at **Tier 4 (Customer-Hosted Compute & Storage)**, known in Azure as the **Managed Application / Managed Resource Group (`MRG`)** pattern and in AWS/GCP as the **Bring-Your-Own-Account (`BYOA / BYOS`)** data-plane model[^azure-multitenant]:
-Why do regulated enterprise customers and cloud-scale governance platforms love this pattern?
+Look closely at **Tier 4 (Customer-Hosted Compute & Storage)**, known across cloud providers as the **Bring-Your-Own-Account (`BYOA / BYOS`)** or **Managed Application / Managed Resource Group (`MRG`)** data-plane model[^azure-multitenant]:
+Why do regulated enterprise customers and cloud-scale platforms use this pattern?
 Because it solves **three hard Principal problems simultaneously**:
-1. **Data Sovereignty & Zero Exfiltration**: The customer's raw resource inventory, compliance evaluation state, and sensitive logs are stored inside a database/storage account physically located inside **the customer's own subscription and virtual network**. If the customer revokes the provider's delegated access or rotates their Customer-Managed Key (`CMK`) in Key Vault, access is severed immediately.
-2. **Elimination of Cross-Tenant Noisy Neighbors**: Because each customer's data plane runs on containerized worker jobs (`Azure Container Apps / AKS / AWS Fargate`) and storage provisioned inside their own Managed Resource Group, a customer running a massive 50-million-resource evaluation spike consumes *only their own subscription's quota and compute*, with **zero impact on any other customer**.
-3. **Direct COGS Pass-Through**: Instead of the SaaS provider paying for petabytes of multi-tenant storage and complex per-query chargeback metering, the underlying cloud compute and storage resources are billed directly to the customer's subscription at native cloud rates!
+1. **Data Sovereignty & Zero Exfiltration**: The customer's raw resource inventory, evaluation state, and sensitive logs are stored inside a database or storage account physically located inside **the customer's own cloud account and virtual network**. If the customer revokes the provider's delegated access or rotates their Customer-Managed Key (`CMK`), access is severed immediately.
+2. **Elimination of Cross-Tenant Noisy Neighbors**: Because each customer's data plane runs on containerized worker jobs and storage provisioned inside their own account boundary, a customer running a massive 50-million-resource evaluation spike consumes *only their own subscription's quota and compute*, with **zero impact on any other customer**.
+3. **Direct COGS Pass-Through**: Instead of the SaaS provider paying for petabytes of multi-tenant storage and building complex per-query chargeback metering, the underlying cloud compute and storage resources bill directly to the customer's cloud invoice at native rates!
 
 ---
 
@@ -81,27 +81,28 @@ Three mechanisms make cross-boundary orchestration secure and resilient:
 
 ---
 
-## 3. Quantifying multi-tenant fan-out amplification (and the $78\times$ throughput architecture)
+## 3. Multi-tenant fan-out amplification and batch coalescing
 
 Even when you use a shared or pod-partitioned ingestion pipeline (Tiers 1 and 2) to ingest high-volume telemetry or audit logs before landing them in per-tenant storage partitions, a subtle **Multi-Tenant Fan-Out Trap** can destroy your throughput.
-Let us walk through the exact production math from a high-scale multi-tenant telemetry pipeline to see why naive micro-batching collapses under multi-tenant skew, and how to re-architect it for a **$78\times$ throughput gain (`1.3 MB/s -> 102.2 MB/s`)**[^ddia-ch10][^kleppmann-logs]:
+Let us walk through the quantitative I/O math to see why naive micro-batching collapses under multi-tenant skew, and how to re-architect the pipeline for order-of-magnitude higher throughput[^ddia-ch10][^kleppmann-logs]:
 
-### The Physics of the 87% Multi-Tenant Fan-Out Throughput Collapse
+### The Physics of Multi-Tenant Fan-Out Throughput Collapse
 
-Suppose your ingestion pipeline receives raw compressed telemetry blobs (each `~10 MB` to `50 MB`) from edge aggregators and needs to parse, transform, and append the events into tenant-partitioned lakehouse files (`/tenant={tenantId}/date={yyyy-MM-dd}/part-*.parquet`).
-- **Scenario A (Single-Tenant / Pre-Grouped Blob)**: An incoming `20 MB` blob contains events belonging to **1 single mega-tenant**. The worker parses the 20 MB stream in memory, compresses one contiguous `20 MB` columnar output block, and performs **1 single sequential blob write (`1 I/O operation`)** to `/tenant=T1/...`. Throughput is high (`~15.4 MB/s` per single-threaded worker).
-- **Scenario B (Mixed Multi-Tenant Blob with 200 Tenants)**: Now an incoming `20 MB` blob contains interleaved events spanning **$M = 200$ distinct small and medium tenants** (`~100 KB` per tenant on average).
-  Look at what happens inside a naive worker that processes that single blob and flushes per tenant:
-  1. **$200\times$ Write / Metadata I/O Amplification**: Instead of 1 sequential `20 MB` object-store commit, the worker must open, write, and commit **200 separate `100 KB` output files** across 200 different tenant directory paths! Because every cloud object-store `PutBlob / Flush` call carries a fixed network and metadata-transaction latency overhead $T_{\text{meta}} \approx 15\text{--}40\text{ ms}$, committing 200 tiny files adds:
+Suppose your ingestion pipeline receives raw compressed telemetry blobs (each `~10 MB` to `50 MB`) from edge aggregators and needs to parse, transform, and append the events into tenant-partitioned analytical files (`/tenant={tenantId}/date={yyyy-MM-dd}/part-*.parquet`).
+- **Scenario A (Single-Tenant / Pre-Grouped Blob)**: An incoming `20 MB` blob contains events belonging to **1 single mega-tenant**. The worker parses the 20 MB stream in memory, compresses one contiguous `20 MB` columnar output block, and performs **1 single sequential blob write (`1 I/O operation`)** to `/tenant=T1/...`. Throughput is governed almost entirely by sequential CPU and network bandwidth.
+- **Scenario B (Mixed Multi-Tenant Blob with $M = 200$ Tenants)**: Now an incoming `20 MB` blob contains interleaved events spanning **$M = 200$ distinct small and medium tenants** (`~100 KB` per tenant on average).
+  Look at what happens inside a naive worker that processes that single blob and flushes immediately per tenant:
+  1. **$200\times$ Write / Metadata I/O Amplification (The Small-File Problem)**: Instead of 1 sequential `20 MB` object-store commit, the worker must open, write, and commit **200 separate `100 KB` output files** across 200 different tenant directory paths! Because every cloud object-store `PutBlob / Flush` call carries a fixed network and metadata-transaction latency overhead $T_{\text{meta}} \approx 15\text{--}40\text{ ms}$, committing 200 tiny files adds:
      $$
-     200 \times 25\text{ ms} = \mathbf{5{,}000\text{ ms (5 full seconds of pure network/metadata wait time per blob!)}}
+     200 \times 25\text{ ms} = \mathbf{5{,}000\text{ ms (5 full seconds of pure network/metadata wait time per 20 MB blob!)}}
      $$
-  2. **Memory Fragmentation & GC Thrashing**: Maintaining 200 concurrent in-memory compression buffers and string dictionaries simultaneously overflows L2/L3 CPU caches and forces buffers onto the .NET **Large Object Heap (`LOH`, $\ge 85{,}000$ bytes)**, triggering stop-the-world Generation-2 garbage collections.
+     Worse, writing thousands of `100 KB` Parquet files ruins downstream analytical query performance because readers spend more time opening file footers than scanning columnar pages.
+  2. **Memory Fragmentation & GC Thrashing**: Maintaining 200 concurrent in-memory compression buffers and string dictionaries simultaneously overflows L2/L3 CPU caches and forces buffers onto the managed **Large Object Heap (`LOH`, $\ge 85{,}000$ bytes in .NET)**, triggering stop-the-world Generation-2 garbage collections.
   3. **Partition Lock Contention**: If 32 worker pods all process mixed blobs containing events for the same 200 tenants simultaneously, all 32 pods contend on the exact same per-tenant output partitions!
 
-Measured in production benchmarks, simply changing an input blob from **1 tenant/blob** to **200 tenants/blob** caused single-worker pipeline throughput to collapse from **`15.4 MB/s` down to `2.0 MB/s` (an 87% throughput drop)**, and end-to-end unoptimized pipeline throughput sat at just **`1.3 MB/s`**!
+Because of that $M \times T_{\text{meta}}$ metadata tax, simply changing an input stream from **1 tenant/blob** to **200 tenants/blob** routinely drops single-worker throughput by **85% to 90%**.
 
-### The Three-Part Architecture for a $78\times$ Throughput Gain (`1.3 MB/s -> 102.2 MB/s`)
+### Eliminating Fan-Out Amplification via Claim-Check Splitting and Batch Coalescing
 
 How do you eliminate that multi-tenant fan-out bottleneck completely?
 By combining three systems engineering techniques:
@@ -121,26 +122,24 @@ By combining three systems engineering techniques:
          v                                           v
 +---------------------------------+   +---------------------------------+
 | 2. Mega-Tenant Fast-Path Pool   |   | 3. Small-Tenant Coalescing Pool |
-|    (1 Tenant / Batch)           |   |    (200 Tenants / Batch)        |
+|    (1 Tenant / Batch)           |   |    (Many Tenants / Batch)       |
 |  * ArrayPool<byte> Zero-GC      |   |  * Sharded by Hash(TenantId)%P  |
 |  * Direct parallel block flush  |   |  * In-memory shuffle buffer     |
 |                                 |   |    coalesces across N blobs     |
-|                                 |   |    until tenant buffer >= 8 MB! |
+|                                 |   |    until tenant buffer >= 16 MB!|
 +---------------------------------+   +---------------------------------+
          \                                           /
-          \---> [ Combined Throughput: 102.2 MB/s (78x Gain!) ]
+          \---> [ High-Throughput Sequential Object-Store Writes ]
 ```
 
 1. **Claim-Check Byte-Range Splitting (Parallelizing Multi-Part Ingestion)**:
    Instead of passing multi-megabyte payloads through the message bus or letting a single thread chew through a giant blob sequentially, the ingestion coordinator writes (or references) the raw multi-part blob in object storage and emits lightweight **Claim-Check descriptors** (`{BlobUri, PartIndex, ByteOffset, ByteLength}`) onto a partitioned work queue so $P$ parallel workers can stream and decompress independent byte ranges concurrently.
 2. **Tenant-Tier Routing & Shuffle Coalescing (Amortizing Per-Tenant Flush Overhead)**:
    Rather than letting every worker immediately flush tiny `100 KB` fragments for 200 tenants after every input blob, workers partition events by `Hash(TenantId) % PartitionCount` and accumulate events in a **bounded in-memory Tenant Batch Coalescer** across multiple input blobs!
-   A tenant partition is flushed to object storage **only when its accumulated buffer reaches a target size threshold $B_{\text{min}}$ (for example, `8 MB` to `32 MB`) OR a maximum staleness deadline $T_{\max}$ (for example, `60 seconds`) elapses**.
+   A tenant partition is flushed to object storage **only when its accumulated buffer reaches a target size threshold $B_{\text{min}}$ (for example, `16 MB` to `64 MB`) OR a maximum staleness deadline $T_{\max}$ (for example, `60 seconds`) elapses**—committing the upstream Kafka/Event Hub consumer offset *only after* the coalesced batch is durably flushed.
    Look at the math: coalescing across 80 input blobs turns eighty `100 KB` flushes (80 metadata round trips) into **one single `8 MB` sequential flush (1 metadata round trip)**, eliminating `98.7%` of object-store I/O calls!
 3. **Zero-Allocation `ArrayPool<byte>` / `RecyclableMemoryStream` Buffer Management**:
-   Instead of allocating `new byte[]` buffers for every tenant batch (which hammers the .NET Large Object Heap), workers rent fixed slabs from `ArrayPool<byte>.Shared` and return them immediately after the flush completes, keeping Generation-2 GC pauses near zero.
-
-Combining Claim-Check parallel multi-part splitting, tenant-shuffled batch coalescing, and pooled memory raised measured pipeline throughput from **`1.3 MB/s` to `102.2 MB/s` (a $78.6\times$ speedup)** while maintaining sub-minute latency SLAs!
+   Instead of allocating `new byte[]` buffers for every tenant batch (which hammers the Large Object Heap), workers rent fixed slabs from `ArrayPool<byte>.Shared` and return them immediately after the flush completes, keeping Generation-2 GC pauses near zero.
 
 ---
 
@@ -245,7 +244,7 @@ public sealed class DeficitRoundRobinScheduler<TPayload>
 
 In **Atlas**, all four isolation and scheduling mechanisms work in concert:
 - **Customer-Hosted (`Managed Resource Group`) Tier for Regulated Defense & Banking Tenants**: While 99% of commercial Atlas tenants run in our regional multi-tenant cells (Tier 2), defense and banking customers onboard via the **Atlas Customer-Hosted Managed Application** (Tier 4). Atlas's Control Plane uses scoped **Managed Identity delegation** to provision an isolated data store and containerized applicability evaluator inside the customer's own cloud subscription, encrypted with the customer's HSM-backed Key Vault key (`CMK`).
-- **Claim-Check + Coalesced Telemetry Ingestion (`100+ MB/s per Worker Pool`)**: Edge gateways upload compressed multi-tenant telemetry batches to regional landing blobs and emit **Claim-Check byte-range pointers** to Kafka. Stream workers coalesce small-tenant records in `ArrayPool<byte>`-backed memory buffers until each tenant partition reaches `16 MB` (or `45 seconds` max age), avoiding the 87% 200-tenant fan-out penalty.
+- **Claim-Check + Coalesced Telemetry Ingestion**: Edge gateways upload compressed multi-tenant telemetry batches to regional landing blobs and emit **Claim-Check byte-range pointers** to Kafka. Stream workers coalesce small-tenant records in `ArrayPool<byte>`-backed memory buffers until each tenant partition reaches `16 MB` (or `45 seconds` max age), avoiding per-blob small-file fan-out amplification.
 - **Deficit Round-Robin Rollout Compiler**: When a Mega-Tenant queues 5,000 firmware delta-generation jobs at the same instant a small hospital tenant queues 1 emergency patch job, the **Deficit Round-Robin Scheduler** interleaves the hospital's job on the very next scheduling quantum rather than making it wait hours behind the Mega-Tenant's backlog.
 
 ---
@@ -253,8 +252,8 @@ In **Atlas**, all four isolation and scheduling mechanisms work in concert:
 ## Before you move on
 
 Multi-tenant architecture balances **unit-cost efficiency** against **blast-radius, security, and performance isolation**.
-Across the **Multi-Tenancy Isolation Spectrum**, systems progress from **Shared Pool (`TenantId` column)** to **Stamp/Pod-Partitioned**, **Provider-Hosted Silo**, and **Customer-Hosted Compute & Storage (`Managed Resource Group / BYOS`)**, where the SaaS Control Plane orchestrates customer-owned storage and containerized evaluators inside the customer's subscription via **delegated Managed Identities** and **asynchronous `HTTP 202` reconciliation sagas**.
-On high-throughput data planes, ingesting mixed-tenant blobs (`200 tenants/blob`) and flushing per tenant causes an **87% throughput collapse** due to $200\times$ object-store metadata round trips and memory fragmentation; combining **Claim-Check multi-part splitting**, **in-memory tenant batch coalescing (size or time threshold)**, and **`ArrayPool<byte>` buffer pooling** restores sequential I/O and delivers a **$78\times$ throughput gain**.
+Across the **Multi-Tenancy Isolation Spectrum**, systems progress from **Shared Pool (`TenantId` column)** to **Stamp/Pod-Partitioned**, **Provider-Hosted Silo**, and **Customer-Hosted Compute & Storage (`BYOA / Managed Resource Group`)**, where the SaaS Control Plane orchestrates customer-owned storage and containerized evaluators inside the customer's account via **delegated Managed Identities** and **asynchronous `HTTP 202` reconciliation sagas**.
+On high-throughput data planes, ingesting mixed-tenant blobs (`200 tenants/blob`) and flushing per tenant causes an order-of-magnitude throughput collapse due to $200\times$ object-store metadata round trips and memory fragmentation; combining **Claim-Check multi-part splitting**, **in-memory tenant batch coalescing (size or time threshold)**, and **`ArrayPool<byte>` buffer pooling** restores sequential I/O.
 Finally, **Stratified Tenant Tiers**, **per-tenant Token Buckets**, and **Deficit Round-Robin (`DRR`)** scheduling prevent Pareto mega-tenants from starving smaller tenants.
 
 To test your intuition before moving to Module 24, calculate this concrete fan-out trade-off: suppose a stream processor ingests `10 MB` mixed blobs where each blob contains events for `250 tenants` (`40 KB` per tenant per blob), and each cloud object-store `FlushBlob` operation has a fixed metadata latency overhead of `20 ms` plus a sequential transfer speed of `500 MB/s`.

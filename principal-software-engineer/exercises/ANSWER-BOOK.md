@@ -1,8 +1,8 @@
-# Answer Book: Sections 01 to 29
+# Answer Book: Sections 01 to 26
 
 > **Spoilers ahead.** Everything in this file is a complete worked answer.
 > Attempt the Part A written questionnaire and the Part B C# coding exercise in [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) from memory first before opening this file.
-> Every Part B C# solution in this book is the exact, compile-verified code in [`PrincipalEngineerDrills/`](./PrincipalEngineerDrills/) (`66` passing unit tests, zero warnings).
+> Every Part B C# solution in this book is the exact, compile-verified code in [`PrincipalEngineerDrills/`](./PrincipalEngineerDrills/) (`61` passing unit tests, zero warnings).
 
 **Jump to Section:**
 [01](#section-01-distributed-systems-models-and-failure-modes) ·
@@ -28,12 +28,9 @@
 [21](#section-21-dynamic-programming-greedy-and-coding-patterns) ·
 [22](#section-22-control-plane-vs-data-plane-and-cell-architectures) ·
 [23](#section-23-multi-tenant-isolation-and-noisy-neighbor-economics) ·
-[24](#section-24-columnar-storage-and-lakehouse-pipelines) ·
-[25](#section-25-policy-engines-dsls-and-cross-language-runtimes) ·
-[26](#section-26-testing-in-production-safe-rollouts-and-kill-switches) ·
-[27](#section-27-production-ai-and-agentic-engineering-systems) ·
-[28](#section-28-system-design-methodology-and-architecture-reviews) ·
-[29](#section-29-principal-leadership-and-behavioral-execution)
+[24](#section-24-production-ai-and-agentic-engineering-systems) ·
+[25](#section-25-system-design-methodology-and-architecture-reviews) ·
+[26](#section-26-principal-leadership-and-behavioral-execution)
 
 ---
 
@@ -1051,7 +1048,7 @@ file sealed class MvccDatabase
 1. **The WAL Invariant, `fsync`, and Group Commit.** The Write-Ahead Invariant requires every mutation to be appended and flushed to the on-disk WAL *before* modified data pages are written to disk or commit is acknowledged to the client. Ordinary `write()` only copies bytes into the volatile OS kernel pagecache, which is lost on power failure; **`fsync()`** (`Flush(flushToDisk: true)`) forces the storage drive to persist the bytes to non-volatile media. **Group Commit** batches concurrent transactions arriving within a 1–2 ms window into a single `fsync()` call, multiplying commit IOPS by $10\times\text{ to }50\times$.
 2. **Log Segmentation, Low-Water Mark, and Log Compaction.** **Log Segmentation** rolls the active WAL file into immutable closed segment files once a size (`1 GB`) or time (`4h`) limit is reached. A **Checkpoint Low-Water Mark** records the LSN up to which all changes have been safely flushed to main B+Tree/SSTable storage, allowing whole older WAL segments to be deleted. **Log Compaction** scans log segments and retains only the latest record for each unique key.
 3. **WAL Checksums and torn tail writes.** Every WAL frame carries a `CRC32C` checksum over its header and payload. If a power loss occurs mid-write, the last record at the tail of the WAL will have a truncated length or a mismatched CRC; during crash recovery, the engine detects the checksum failure, recognizes the record as an uncommitted **torn write**, **truncates the WAL file back to the start of that partial record**, and starts cleanly.
-4. **B+Trees vs LSM-Trees.** **B+Trees** store data in fixed-size ($4\text{--}16\text{ KB}$) disk pages with branching factor $200\text{--}500$ and update pages **in place** (using ARIES undo/redo WAL recovery), optimizing for fast, predictable point and range reads (each key lives in 1 place) at the cost of random write I/O. **LSM-Trees** append writes sequentially to a WAL and a sorted in-memory **MemTable**, flushing immutable **SSTables** (guarded by in-memory **Sparse Indexes** and **Bloom Filters**) and merging them in the background, optimizing for massive write throughput and tight compression at the cost of multi-file read fan-out and compaction I/O.
+4. **B+Trees, LSM-Trees, and Columnar (`OLAP`) Layouts.** **B+Trees** store data in fixed-size ($4\text{--}16\text{ KB}$) disk pages with branching factor $200\text{--}500$ and update pages **in place** (using ARIES undo/redo WAL recovery), optimizing for fast, predictable point and range reads (each key lives in 1 place) at the cost of random write I/O. **LSM-Trees** append writes sequentially to a WAL and a sorted in-memory **MemTable**, flushing immutable **SSTables** (guarded by in-memory **Sparse Indexes** and **Bloom Filters**) and merging them in the background, optimizing for massive write throughput and tight compression at the cost of multi-file read fan-out and compaction I/O. **Column-Oriented (`OLAP` / Apache Parquet)** layouts partition rows into large **Row Groups** and store each column contiguously in **Column Chunks**, using **Projection Pushdown**, **Dictionary/RLE/Delta encoding**, and Footer **`Min/Max` + Bloom Filter Predicate Pushdown** to scan analytical aggregates at a fraction of row-store I/O.
 5. **Tombstones and Size-Tiered vs Leveled Compaction.** Because SSTables are immutable on disk, deleting a key in an LSM-Tree appends a **Tombstone** marker that masks older versions until compaction reaches the oldest level. **Size-Tiered Compaction** merges similarly sized SSTables (lower write amplification, higher temporary disk space overhead up to 50%); **Leveled Compaction** organizes levels `L1..Lk` ($10\times$ growth per level) into non-overlapping key ranges (lower space amplification and faster point reads, higher compaction write amplification).
 6. **Log End Offset (`LEO`) vs High-Water Mark (`HWM`).** `LEO` is the latest entry appended to the leader's local WAL; `HWM` is the highest entry replicated to a quorum of followers. Exposing entries above `HWM` to readers would allow a client to read uncommitted state that vanishes if the leader crashes before replicating it.
 
@@ -4678,7 +4675,7 @@ file sealed class StreamingMedianTracker
 2. **Static Stability and hidden coupling.** A Data Plane is **statically stable** if it continues operating at 100% capacity using already-held local state when the Control Plane is completely unreachable. Three hidden couplings that violate static stability are: (1) falling back to a Control Plane HTTP call on a local cache miss or pod restart, (2) checking a central Control Plane feature-flag service on the request path, and (3) relying on the Control Plane to renew short-lived runtime credentials every few minutes.
 3. **Zero-Dependency Stamp Data Plane pattern.** The Control Plane periodically compacts active policies into an immutable **Baseline Snapshot Blob** (`snapshot-v10400`) in stamp-local object storage and streams real-time mutations into a **stamp-local Incremental Change Queue** (`delta-v10401...`). A booting Data Plane pod reads the local baseline snapshot, replays local queue deltas with `SequenceVersion > SnapshotVersion`, pre-compiles the rules, and publishes the catalog via an atomic reference swap.
 4. **Why both monotonicity guards are mandatory during hydration.** Because snapshot writing and queue delivery are asynchronous, the queue contains historical events (`v <= SnapshotVersion`) already folded into the snapshot, and queue retries can deliver older events out of order after newer events. Checking both `delta.SequenceVersion <= baselineSnapshot.SnapshotVersion` and `existing.Version >= delta.SequenceVersion` guarantees idempotent, monotonic convergence.
-5. **Cell-Based Architectures and Shuffle Sharding math.** A **Cell (Deployment Stamp)** has (1) zero cross-cell runtime state sharing, (2) a fixed, load-tested maximum capacity ceiling, (3) one-cell-at-a-time canary progression, and (4) a thin stateless cell router. Assigning each tenant $k = 4$ workers out of $N = 100$ via **Shuffle Sharding** creates $\binom{100}{4} = 3{,}921{,}225$ virtual shards, reducing complete co-tenant overlap to $1 / 3{,}921{,}225 \approx 0.0000255\%$.
+5. **Cell-Based Architectures, Shuffle Sharding, and Safe Rollouts.** A **Cell (Deployment Stamp)** has (1) zero cross-cell runtime state sharing, (2) a fixed, load-tested maximum capacity ceiling, (3) one-cell-at-a-time canary progression, and (4) a thin stateless cell router. Assigning each tenant $k = 4$ workers out of $N = 100$ via **Shuffle Sharding** creates $\binom{100}{4} = 3{,}921{,}225$ virtual shards, reducing complete co-tenant overlap to $1 / 3{,}921{,}225 \approx 0.0000255\%$. Rollouts progress across concentric rings with dual bake-time and sample-size health gates, backed by an **out-of-band Emergency Kill-Switch** that halts discovery, download tokens, and pre-commit client checks in seconds.
 6. **Public REST API and Multi-Language SDK governance.** (1) Author explicit versioned **OpenAPI** contracts first (`?api-version=YYYY-MM-DD`); (2) require **`Idempotency-Key`** headers on mutating `POST`s; (3) return **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** for Long-Running Operations (`> 1-2s`); and (4) use opaque **continuation tokens** instead of `OFFSET/LIMIT`, generating idiomatic SDKs (`C#, Java, Python, Go, TypeScript`) with built-in retry, LRO polling, and async paging iterators.
 
 ### Part B: Worked C# Solution (`Chapter22.cs`)
@@ -4855,11 +4852,11 @@ file static class ShuffleShardAllocator
 
 ### Part A: Worked Questionnaire Answers
 
-1. **The Four-Tier Multi-Tenancy Isolation Spectrum.** (1) **Shared Pool**: shared compute and shared DB tables partitioned logically by `TenantId` (lowest COGS, highest noisy-neighbor risk); (2) **Pod/Stamp-Partitioned**: shared cell compute with dedicated DB shards/topics for large tenants; (3) **Provider-Hosted Silo**: dedicated cluster per customer inside the SaaS provider's cloud subscription; and (4) **Customer-Hosted (`Managed Resource Group / BYOS`)**: SaaS Control Plane orchestrates Data Plane compute and storage provisioned directly inside the **customer's own cloud subscription**.
-2. **Why Customer-Hosted (`MRG`) solves sovereignty, noisy neighbors, and COGS.** Customer data and compliance logs remain physically inside the customer's subscription encrypted with **Customer-Managed Keys (`CMK`)**; evaluation containers consume only that customer's subscription quota (zero cross-tenant noisy neighbors); and cloud compute/storage I/O bills directly to the customer's cloud invoice (100% direct COGS attribution).
-3. **Cross-Boundary Delegation and Asynchronous Provisioning.** The customer deploys an onboarding template granting scoped RBAC on the Managed Resource Group to the Control Plane's **Managed Identity (OIDC Federation)** with zero stored secrets. The Control Plane drives an idempotent, asynchronous **`HTTP 202` Reconciliation Saga** to provision and update resources inside the MRG.
-4. **Physics of the 87% Multi-Tenant Fan-Out Throughput Collapse.** When a `20 MB` input blob spans **200 tenants** (`~100 KB/tenant`) instead of 1 tenant, a naive worker performs **200 separate object-store flushes** (`200 * 25 ms = 5 seconds` of pure network/metadata latency overhead), allocates 200 concurrent compression buffers on the .NET Large Object Heap (`LOH`), and contends on 200 partition locks, dropping single-worker throughput by **87% (`15.4 MB/s -> 2.0 MB/s`)**.
-5. **The $78\times$ Throughput Architecture (`1.3 MB/s -> 102.2 MB/s`).** Combine (1) **Claim-Check byte-range splitting** across parallel workers, (2) **in-memory tenant batch coalescing** (buffering small-tenant events across blobs until reaching `8-32 MB` or a staleness SLA before flushing), and (3) **`ArrayPool<byte>` memory pooling**. To prevent data loss if a pod crashes before flushing its RAM buffer, **never commit the upstream Kafka/Event Hub offset until the coalesced batch is durably flushed to object storage**.
+1. **The Four-Tier Multi-Tenancy Isolation Spectrum.** (1) **Shared Pool**: shared compute and shared DB tables partitioned logically by `TenantId` (lowest COGS, highest noisy-neighbor risk); (2) **Pod/Stamp-Partitioned**: shared cell compute with dedicated DB shards/topics for large tenants; (3) **Provider-Hosted Silo**: dedicated cluster per customer inside the SaaS provider's cloud subscription; and (4) **Customer-Hosted (`BYOA / Managed Resource Group`)**: SaaS Control Plane orchestrates Data Plane compute and storage provisioned directly inside the **customer's own cloud account/subscription**.
+2. **Why Customer-Hosted (`BYOA / MRG`) solves sovereignty, noisy neighbors, and COGS.** Customer data and compliance logs remain physically inside the customer's account encrypted with **Customer-Managed Keys (`CMK`)**; evaluation containers consume only that customer's subscription quota (zero cross-tenant noisy neighbors); and cloud compute/storage I/O bills directly to the customer's cloud invoice (100% direct COGS attribution).
+3. **Cross-Boundary Delegation and Asynchronous Provisioning.** The customer deploys an onboarding template granting scoped RBAC on the managed resource boundary to the Control Plane's **Managed Identity (OIDC Federation)** with zero stored secrets. The Control Plane drives an idempotent, asynchronous **`HTTP 202` Reconciliation Saga** to provision and update resources inside the customer boundary.
+4. **Physics of Multi-Tenant Fan-Out Throughput Collapse.** When a `20 MB` input blob spans **200 tenants** (`~100 KB/tenant`) instead of 1 tenant, a naive worker performs **200 separate object-store flushes** (`200 * 25 ms = 5 seconds` of pure network/metadata latency overhead), allocates 200 concurrent compression buffers on the Large Object Heap (`LOH`), and contends on 200 partition locks, dropping single-worker throughput by 85–90%.
+5. **Eliminating Fan-Out Amplification via Batch Coalescing.** Combine (1) **Claim-Check byte-range splitting** across parallel workers, (2) **in-memory tenant batch coalescing** (buffering small-tenant events across blobs until reaching `16-64 MB` or a staleness SLA before flushing), and (3) **`ArrayPool<byte>` memory pooling**. To prevent data loss if a pod crashes before flushing its RAM buffer, **never commit the upstream Kafka/Event Hub offset until the coalesced batch is durably flushed to object storage**.
 6. **Noisy-Neighbor Defense (`Stratified Tiers + Token Buckets + DRR`).** Separate Small, Medium, and Mega-Tenants into stratified worker pools, enforce per-tenant **Token Buckets** at the edge (`HTTP 429`), and schedule shared workers via **Deficit Round-Robin (`DRR`)**, where each active tenant queue receives a `Quantum` credit per round so a mega-tenant with 10,000 queued items cannot block a quiet tenant with 1 item.
 
 ### Part B: Worked C# Solution (`Chapter23.cs`)
@@ -5032,16 +5029,16 @@ file sealed class DeficitRoundRobinScheduler<TPayload>
 
 ---
 
-## Section 24: Columnar Storage and Lakehouse Pipelines
+## Section 24: Production AI and Agentic Engineering Systems
 
 ### Part A: Worked Questionnaire Answers
 
-1. **Row-Oriented (`OLTP`) vs Column-Oriented (`OLAP`) storage.** A row store places all 50 columns of each row contiguously, forcing an analytical scan of 3 columns to read 100% of the table's bytes from disk. A column store (`Apache Parquet`) stores each column contiguously in **Column Chunks**, giving (1) **Projection Pushdown** (reading only the 3 requested column byte ranges), (2) **$5\times\text{--}20\times$ higher compression** (homogeneous data types encoded via Dictionary/RLE/Delta), and (3) **SIMD vectorized CPU execution**.
-2. **Apache Parquet file anatomy and why the Footer is read first.** A Parquet file starts with `"PAR1"`, followed by horizontal **Row Groups (`128-512 MB`)** divided vertically into **Column Chunks** and **Data Pages**, and ends with the **`FileMetaData` Footer**, `FooterLength (4B)`, and `"PAR1"`. Streaming writers write the Footer at the end after all byte offsets and column statistics are known; readers issue a tail HTTP range read (`Range: bytes=-65536`) first to inspect the schema, column byte offsets, and `Min/Max`/Bloom statistics before reading data pages.
-3. **Parquet encodings and Dremel levels.** **Dictionary Encoding** replaces repeated strings with small integer IDs; **RLE / Bit-Packing** compresses contiguous runs `(Value, Count)` or packs small integers to minimal bit width; **Delta Encoding** stores differences between consecutive timestamps/integers. Google Dremel's **Definition Level (`D-Level`)** counts how many optional ancestors are non-null, and **Repetition Level (`R-Level`)** records at which nested list depth a new element begins, shredding arbitrary nested trees into flat columns without losing structure.
-4. **Min/Max Statistics and Bloom Filter Predicate Pushdown.** If a Row Group's footer metadata shows `[Min, Max]` outside the query predicate range, the entire Row Group is skipped with zero disk reads. Because unsorted high-cardinality columns (`DeviceId`, `TraceId` GUIDs) span `"0000..."` to `"ffff..."` in every Row Group, `Min/Max` cannot prune them; reading the **Column-Chunk Split-Block Bloom Filter** proves with 0% false negatives when a target GUID is absent, skipping 99% of Row Groups.
-5. **The Small-File Problem and two-stage cure.** Flushing tiny `50 KB` Parquet files every few seconds creates millions of files, overwhelming object-store `ListBlobs`/footer `GET` calls, destroying RLE compression, and hitting storage IOPS limits. Cure it via **Stage 1 (Ingestion-Time Micro-Batch Coalescing)** and **Stage 2 (Background Bin-Packing Compaction / `OPTIMIZE`)** into `256-512 MB` files.
-6. **Delta Lake and Apache Iceberg ACID mechanics.** Lakehouse formats maintain an **atomic ordered Transaction Log (`_delta_log/00000N.json` / Manifest tree)** as the single source of truth instead of directory listings. Compaction and deletes write new Parquet files and append a log commit (`RemoveFile + AddFile`) while retaining old files on disk until `VACUUM`, giving lock-free **MVCC Snapshot Isolation** and **Time Travel**. **Z-Order Clustering** interleaves bits across multiple columns so `Min/Max` pushdown prunes across multiple dimensions simultaneously.
+1. **LLMs as bounded distributed components.** An LLM is high-latency (`1-30s`), non-deterministic, context-window-bounded, and vulnerable to prompt injection and parameter hallucination. Wrap it in **strict JSON Schema validation**, **bounded context pagination**, **grounded citations**, and **Read-Only vs Write-Authorized capability sandboxes**.
+2. **Model Context Protocol (`MCP`) primitives and transports.** An MCP Host/Client communicates with domain MCP Servers over `stdio` or `Streaming HTTP/SSE` using three primitives: **Resources** (URI-addressed read-only data), **Tools** (JSON-Schema-validated executable functions), and **Prompts** (parameterized workflow templates).
+3. **Four rules for hallucination-resistant MCP Tools.** (1) Expose domain-scoped tools with explicit, bounded parameters (`lookbackMinutes [1..120]`) rather than raw unbounded query strings; (2) return **actionable, self-correcting validation errors**; (3) enforce hard **output row/byte ceilings (`<= 20 KB`)** with pagination cursors; and (4) physically separate **Read-Only investigation tools/credentials** from mutating tools.
+4. **Agent-Ready Structured Knowledge Bases (`TSGs`).** Human wikis fail when fixed-token chunking separates preconditions from commands. Structure TSGs with (1) **YAML metadata frontmatter** (`service`, `error_codes`), (2) **explicit symptom-to-query decision trees** in code blocks, (3) **heading-aligned chunking with prepended breadcrumb/safety headers**, and (4) verification against the **Git repository and Code Graph**.
+5. **Hybrid Retrieval and Reciprocal Rank Fusion (`RRF`).** Dense vector embeddings capture conceptual paraphrases but blur exact hex codes (`0x80072EE2`) and method names; BM25 lexical search finds exact tokens but misses paraphrases; Code Graph traversal follows resolved `CALLS/IMPLEMENTS` edges. **RRF** combines rankings via $\text{RRF}(d) = \sum_{m} \frac{1}{k + \text{rank}_m(d)}$ ($k = 60$), requiring zero raw-score calibration and boosting consensus hits.
+6. **Spec-Driven Multi-Agent Workflows.** Coordinate parallel coding/review agents via (1) a written **Specification & Task Dependency DAG**, (2) an **isolated Git Worktree per agent (`git worktree add`)** to prevent filesystem/build contention, (3) **automated verification gates (`build + test + format + docs + PR review`)**, and (4) **durable Session Checkpoints** at verified boundaries.
 
 ### Part B: Worked C# Solution (`Chapter24.cs`)
 
@@ -5050,598 +5047,6 @@ namespace PrincipalEngineerDrills;
 
 [TestClass]
 public sealed class Chapter24
-{
-    [TestMethod]
-    public void Columnar_dictionary_rle_chunk_compresses_runs_and_prunes_row_groups_via_minmax_and_bloom_pushdown()
-    {
-        ColumnarRleDictionaryChunk chunk = new ColumnarRleDictionaryChunk();
-        string[] sortedTenants =
-        [
-            "tenant-b", "tenant-b", "tenant-b",
-            "tenant-d", "tenant-d",
-            "tenant-f", "tenant-f", "tenant-f", "tenant-f"
-        ];
-
-        chunk.EncodeColumn(sortedTenants);
-
-        Assert.AreEqual(9, chunk.TotalRowCount);
-        Assert.AreEqual(3, chunk.DistinctCount);
-        Assert.AreEqual(3, chunk.CompressedRunCount);
-
-        // Outside Min/Max bounds ("tenant-a" < "tenant-b"): pruned by Min/Max pushdown!
-        int countA = chunk.CountMatchesDecoded("tenant-a", out bool skippedA);
-        Assert.AreEqual(0, countA);
-        Assert.IsTrue(skippedA);
-
-        // Inside Min/Max bounds ("tenant-b" < "tenant-c" < "tenant-f"), but absent from Bloom Filter: pruned!
-        int countC = chunk.CountMatchesDecoded("tenant-c", out bool skippedC);
-        Assert.AreEqual(0, countC);
-        Assert.IsTrue(skippedC);
-
-        // Present in chunk: decoded from RLE runs accurately
-        int countF = chunk.CountMatchesDecoded("tenant-f", out bool skippedF);
-        Assert.AreEqual(4, countF);
-        Assert.IsFalse(skippedF);
-    }
-
-    [TestMethod]
-    public void Delta_lake_transaction_log_provides_snapshot_isolation_across_concurrent_file_compaction()
-    {
-        DeltaTransactionLog log = new DeltaTransactionLog();
-        long v1 = log.Commit(addedFiles: ["part-01.parquet", "part-02.parquet"], removedFiles: []);
-        long v2 = log.Commit(addedFiles: ["compacted-01-02.parquet"], removedFiles: ["part-01.parquet", "part-02.parquet"]);
-
-        IReadOnlyList<string> snapshotV1Files = log.GetActiveFilesAtVersion(v1);
-        IReadOnlyList<string> snapshotV2Files = log.GetActiveFilesAtVersion(v2);
-
-        CollectionAssert.AreEquivalent(new[] { "part-01.parquet", "part-02.parquet" }, snapshotV1Files.ToArray());
-        CollectionAssert.AreEquivalent(new[] { "compacted-01-02.parquet" }, snapshotV2Files.ToArray());
-    }
-}
-
-file sealed class ColumnarRleDictionaryChunk
-{
-    private readonly List<string> _dictionary = new List<string>();
-    private readonly List<(int DictId, int RunLength)> _rleRuns = new List<(int, int)>();
-    private readonly HashSet<uint> _bloomBits = new HashSet<uint>();
-
-    public string? MinValue { get; private set; }
-
-    public string? MaxValue { get; private set; }
-
-    public int TotalRowCount { get; private set; }
-
-    public int DistinctCount => _dictionary.Count;
-
-    public int CompressedRunCount => _rleRuns.Count;
-
-    public void EncodeColumn(ReadOnlySpan<string> values)
-    {
-        Dictionary<string, int> dictIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        foreach (string val in values)
-        {
-            if (MinValue is null || string.CompareOrdinal(val, MinValue) < 0)
-            {
-                MinValue = val;
-            }
-
-            if (MaxValue is null || string.CompareOrdinal(val, MaxValue) > 0)
-            {
-                MaxValue = val;
-            }
-
-            if (!dictIndex.TryGetValue(val, out int id))
-            {
-                id = _dictionary.Count;
-                _dictionary.Add(val);
-                dictIndex[val] = id;
-                _bloomBits.Add(HashString(val) % 4096u);
-            }
-
-            if (_rleRuns.Count > 0 && _rleRuns[^1].DictId == id)
-            {
-                _rleRuns[^1] = (id, _rleRuns[^1].RunLength + 1);
-            }
-            else
-            {
-                _rleRuns.Add((id, 1));
-            }
-
-            TotalRowCount++;
-        }
-    }
-
-    public bool CanRowGroupMatchEquality(string targetValue)
-    {
-        if (TotalRowCount == 0 || MinValue is null || MaxValue is null)
-        {
-            return false;
-        }
-
-        if (string.CompareOrdinal(targetValue, MinValue) < 0 ||
-            string.CompareOrdinal(targetValue, MaxValue) > 0)
-        {
-            return false;
-        }
-
-        uint bit = HashString(targetValue) % 4096u;
-        return _bloomBits.Contains(bit);
-    }
-
-    public int CountMatchesDecoded(string targetValue, out bool wasSkippedByPushdown)
-    {
-        if (!CanRowGroupMatchEquality(targetValue))
-        {
-            wasSkippedByPushdown = true;
-            return 0;
-        }
-
-        wasSkippedByPushdown = false;
-        int matches = 0;
-        foreach ((int dictId, int runLength) in _rleRuns)
-        {
-            if (string.Equals(_dictionary[dictId], targetValue, StringComparison.Ordinal))
-            {
-                matches += runLength;
-            }
-        }
-
-        return matches;
-    }
-
-    private static uint HashString(string text)
-    {
-        uint h = 2166136261u;
-        foreach (char c in text)
-        {
-            h ^= c;
-            h *= 16777619u;
-        }
-
-        return h;
-    }
-}
-
-file sealed class DeltaTransactionLog
-{
-    private readonly List<(long Version, string[] Added, string[] Removed)> _commits =
-        new List<(long, string[], string[])>();
-
-    public long Commit(string[] addedFiles, string[] removedFiles)
-    {
-        long nextVersion = _commits.Count + 1;
-        _commits.Add((nextVersion, addedFiles, removedFiles));
-        return nextVersion;
-    }
-
-    public IReadOnlyList<string> GetActiveFilesAtVersion(long targetVersion)
-    {
-        HashSet<string> active = new HashSet<string>(StringComparer.Ordinal);
-        foreach ((long ver, string[] added, string[] removed) in _commits)
-        {
-            if (ver > targetVersion)
-            {
-                break;
-            }
-
-            foreach (string r in removed)
-            {
-                active.Remove(r);
-            }
-
-            foreach (string a in added)
-            {
-                active.Add(a);
-            }
-        }
-
-        return active.ToList();
-    }
-}
-```
-
----
-
-## Section 25: Policy Engines, DSLs, and Cross-Language Runtimes
-
-### Part A: Worked Questionnaire Answers
-
-1. **Why hardcoded rules, external RPCs, and Turing-complete scripts fail.** Hardcoded `if/else` logic requires full code deployments for rule changes; synchronous external rules-service RPCs add network tail latency and violate Static Stability; and Turing-complete user scripts (`JS/Lua`) risk infinite loops (`while (true)`), non-determinism, and heap exhaustion.
-2. **The 4-Stage `< 30 ms` Applicability & 1.4B-Device Driver Ranking Architecture.** (1) **Symbol Interning** maps hardware/attribute strings to 32-bit `int` IDs; (2) **Bloom Filter + Inverted Index Pre-Screening** probes the device's `1,000+` hardware IDs in $O(1)$ per attribute to prune `130,000+` catalog rules down to `~150` candidates; (3) **Short-Circuit AST Evaluation with Flyweight DAG Memoization** evaluates shared sub-expressions once in `< 3 us`/expression; and (4) **Multi-Criteria Lexicographical Ranking** (`FeatureScore ASC, HardwareRank ASC, SignerTier ASC, DriverVersion DESC`) deterministically selects the winning package.
-3. **Domain Grammar for Multivariate ML Experimentation.** At the Control Plane publish gate, the grammar compiler (1) statically verifies attribute and treatment types against the Feature Schema Registry, (2) detects **mutual-exclusion slot collisions** across overlapping concurrent experiments before activation, and (3) wraps dynamic ML outputs in **runtime guardrail invariants with deterministic fallbacks**.
-4. **Declarative Policy-as-Code (`OPA Rego / CEL / Cedar`) guarantees.** They are **non-Turing-complete** (forbidding unbounded loops so evaluation is mathematically guaranteed to terminate in bounded steps) and **hermetically deterministic** (pure functions of `(Policy, Input, Data)` with zero ambient network I/O). **Partial Evaluation** pre-computes known context into a simplified residual AST or database pushdown filter.
-5. **Why in-process `.NET + Rust` (`Regorus`) beats sidecars and managed-heap interpreters.** Calling a `localhost` Go sidecar copies multi-megabyte JSON payloads over loopback sockets twice per request; evaluating complex Datalog/Rego unifications on the managed .NET heap allocates thousands of transient nodes per call and triggers Gen-2 GC pauses. An in-process **Rust** engine runs in the same address space with **zero loopback IPC** and **zero .NET GC pressure**.
-6. **Safe `.NET [LibraryImport] <-> Rust extern "C"` FFI rules.** (1) Wrap the opaque `*mut Engine` pointer in a **`SafeHandle`** (`SafeHandleZeroOrMinusOneIsInvalid`) for deterministic `Box::from_raw` disposal; (2) pass **`ReadOnlySpan<byte>` UTF-8** pinned on the stack (`fixed`) instead of marshaling UTF-16 `string`s (which would allocate and copy UTF-8 buffers on every call); and (3) wrap every Rust `extern "C"` function in **`std::panic::catch_unwind`** because unwinding a Rust panic into .NET stack frames is immediate Undefined Behavior (process crash).
-
-### Part B: Worked C# Solution (`Chapter25.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter25
-{
-    [TestMethod]
-    public void Inverted_index_and_bloom_filter_prune_catalog_and_multi_criteria_ranker_selects_best_driver()
-    {
-        HighSpeedApplicabilityEngine engine = new HighSpeedApplicabilityEngine();
-
-        // Populate 1,000 unrelated catalog rules + 3 candidate drivers for hardware symbol 42:
-        List<CatalogDriverRule> catalog = new List<CatalogDriverRule>();
-        for (int i = 100; i < 1_100; i++)
-        {
-            catalog.Add(new CatalogDriverRule(
-                DriverId: $"unrelated-{i}",
-                RequiredHardwareSymbolId: i,
-                RuleAst: new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 26100),
-                FeatureScore: 1,
-                HardwareRank: 0,
-                DriverVersionSortable: 100));
-        }
-
-        // Candidate 1: Generic inbox driver (FeatureScore = 10)
-        catalog.Add(new CatalogDriverRule(
-            DriverId: "drv-generic",
-            RequiredHardwareSymbolId: 42,
-            RuleAst: new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 22000),
-            FeatureScore: 10,
-            HardwareRank: 2,
-            DriverVersionSortable: 500));
-
-        // Candidate 2: OEM certified driver v1 (FeatureScore = 1, Exact HardwareRank = 0, Version = 100)
-        catalog.Add(new CatalogDriverRule(
-            DriverId: "drv-oem-v1",
-            RequiredHardwareSymbolId: 42,
-            RuleAst: new LogicalAndNode(
-            [
-                new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 22000),
-                new AttributeCheckNode(AttributeSymbolId: 2, ComparisonOp.Equals, TargetValue: 64)
-            ]),
-            FeatureScore: 1,
-            HardwareRank: 0,
-            DriverVersionSortable: 100));
-
-        // Candidate 3: OEM certified driver v2 (FeatureScore = 1, Exact HardwareRank = 0, Version = 200 -> WINNER!)
-        catalog.Add(new CatalogDriverRule(
-            DriverId: "drv-oem-v2",
-            RequiredHardwareSymbolId: 42,
-            RuleAst: new LogicalAndNode(
-            [
-                new AttributeCheckNode(AttributeSymbolId: 1, ComparisonOp.GreaterThanOrEqual, TargetValue: 22000),
-                new AttributeCheckNode(AttributeSymbolId: 2, ComparisonOp.Equals, TargetValue: 64)
-            ]),
-            FeatureScore: 1,
-            HardwareRank: 0,
-            DriverVersionSortable: 200));
-
-        engine.IndexCatalog(catalog);
-
-        Dictionary<int, int> deviceAttrs = new Dictionary<int, int>
-        {
-            [1] = 26100, // OsBuild
-            [2] = 64     // ArchBits
-        };
-
-        CatalogDriverRule? best = engine.EvaluateAndSelectBestDriver(
-            deviceHardwareSymbols: [42, 9999],
-            deviceAttributes: deviceAttrs,
-            out int evaluatedCount);
-
-        Assert.IsNotNull(best);
-        Assert.AreEqual("drv-oem-v2", best.DriverId);
-        // Only the 3 rules matching hardware symbol 42 were evaluated out of 1,003 rules!
-        Assert.AreEqual(3, evaluatedCount);
-    }
-}
-
-file enum ComparisonOp : byte
-{
-    Equals = 1,
-    GreaterThanOrEqual = 2
-}
-
-file abstract record ApplicabilityNode;
-
-file sealed record AttributeCheckNode(int AttributeSymbolId, ComparisonOp Op, int TargetValue) : ApplicabilityNode;
-
-file sealed record LogicalAndNode(IReadOnlyList<ApplicabilityNode> Children) : ApplicabilityNode;
-
-file sealed record CatalogDriverRule(
-    string DriverId,
-    int RequiredHardwareSymbolId,
-    ApplicabilityNode RuleAst,
-    int FeatureScore,
-    int HardwareRank,
-    long DriverVersionSortable);
-
-file sealed class HighSpeedApplicabilityEngine
-{
-    private readonly HashSet<int> _hardwareBloomFilter = new HashSet<int>();
-    private readonly Dictionary<int, List<CatalogDriverRule>> _invertedHardwareIndex =
-        new Dictionary<int, List<CatalogDriverRule>>();
-
-    public void IndexCatalog(IEnumerable<CatalogDriverRule> catalogRules)
-    {
-        foreach (CatalogDriverRule rule in catalogRules)
-        {
-            _hardwareBloomFilter.Add(rule.RequiredHardwareSymbolId);
-            if (!_invertedHardwareIndex.TryGetValue(rule.RequiredHardwareSymbolId, out List<CatalogDriverRule>? list))
-            {
-                list = new List<CatalogDriverRule>();
-                _invertedHardwareIndex[rule.RequiredHardwareSymbolId] = list;
-            }
-
-            list.Add(rule);
-        }
-    }
-
-    public CatalogDriverRule? EvaluateAndSelectBestDriver(
-        ReadOnlySpan<int> deviceHardwareSymbols,
-        IReadOnlyDictionary<int, int> deviceAttributes,
-        out int rulesEvaluatedCount)
-    {
-        rulesEvaluatedCount = 0;
-        CatalogDriverRule? bestMatch = null;
-
-        foreach (int hwSymbol in deviceHardwareSymbols)
-        {
-            if (!_hardwareBloomFilter.Contains(hwSymbol))
-            {
-                continue;
-            }
-
-            if (!_invertedHardwareIndex.TryGetValue(hwSymbol, out List<CatalogDriverRule>? candidates))
-            {
-                continue;
-            }
-
-            foreach (CatalogDriverRule candidate in candidates)
-            {
-                rulesEvaluatedCount++;
-                if (!EvaluateAst(candidate.RuleAst, deviceAttributes))
-                {
-                    continue;
-                }
-
-                if (bestMatch is null || IsBetterCandidate(candidate, bestMatch))
-                {
-                    bestMatch = candidate;
-                }
-            }
-        }
-
-        return bestMatch;
-    }
-
-    private static bool EvaluateAst(ApplicabilityNode node, IReadOnlyDictionary<int, int> attrs)
-    {
-        switch (node)
-        {
-            case AttributeCheckNode check:
-                if (!attrs.TryGetValue(check.AttributeSymbolId, out int actual))
-                {
-                    return false;
-                }
-
-                return check.Op switch
-                {
-                    ComparisonOp.Equals => actual == check.TargetValue,
-                    ComparisonOp.GreaterThanOrEqual => actual >= check.TargetValue,
-                    _ => false
-                };
-
-            case LogicalAndNode andNode:
-                foreach (ApplicabilityNode child in andNode.Children)
-                {
-                    if (!EvaluateAst(child, attrs))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-
-            default:
-                return false;
-        }
-    }
-
-    private static bool IsBetterCandidate(CatalogDriverRule candidate, CatalogDriverRule currentBest)
-    {
-        if (candidate.FeatureScore != currentBest.FeatureScore)
-        {
-            return candidate.FeatureScore < currentBest.FeatureScore;
-        }
-
-        if (candidate.HardwareRank != currentBest.HardwareRank)
-        {
-            return candidate.HardwareRank < currentBest.HardwareRank;
-        }
-
-        return candidate.DriverVersionSortable > currentBest.DriverVersionSortable;
-    }
-}
-```
-
----
-
-## Section 26: Testing in Production, Safe Rollouts, and Emergency Kill-Switches
-
-### Part A: Worked Questionnaire Answers
-
-1. **Why Staging Never Catches All Planet-Scale Bugs.** Staging cannot replicate the combinatorial matrix of `100,000+` tenant configs, `1.4B` heterogeneous devices/drivers, and Pareto mega-tenant bursts, and privacy laws (`GDPR / EUII`) forbid copying production customer data into test environments.
-2. **The Three Pillars of Testing in Production (`TiP`).** (1) **Shadow Consumer Groups** tap live Kafka/Event Hub streams in dark mode with zero broker disk impact and write to isolated shadow storage; (2) **Stratified Tenant-Tier Synthetic Extrapolation** models the statistical shape of Small (`90%`), Medium (`9.5%`), and Mega-Tenants (`0.5%`, `60%` of volume) without touching PII; and (3) **Automated Parity Verifiers** compare row counts, schema nulls, and rolling `SHA-256` output digests between v1 and v2.
-3. **Progressive Delivery Rings and Dual Gate Invariants.** Deploy concentrically (`Ring 0 Canary -> Ring 1 Small Region -> Ring 2 Medium -> Ring 3 Paired Regions`, never deploying both halves of a DR pair simultaneously). A ring gate must require **both** a minimum elapsed bake window $T_{\text{bake}}$ (to catch slow leaks) **and** a minimum sample count $N_{\min}$ (for statistical significance), while auto-aborting immediately if error or latency SLIs breach.
-4. **Asynchronous (`HTTP 202`) Supply-Chain Security Pipeline.** Uploads land in an untrusted **Quarantine Zone**: Stage 1 verifies streaming `SHA-256` digests and deduplicates existing content in $O(1)$; Stage 2 scans unpacked archives in isolated detonation containers; Stage 3 signs manifests inside an **HSM**, generates **P2P Delivery Optimization (`DO`)** piece-hash metadata for LAN peer sharing, and promotes to the immutable CDN vault.
-5. **Why Normal Publishing Is Too Slow for an Emergency.** Republishing a catalog revision through the normal build/compaction/snapshot/TTL pipeline takes **`30+ minutes`**, exposing millions of additional devices during an active incident.
-6. **The `< 5-Second` Multi-Stage Emergency Kill-Switch.** An out-of-band priority push updates all stamps in `< 5 seconds` across three gates: **Stage A (`Scan/Discovery` bitset)** blocks new matches; **Stage B (`CDN Download` Valet-Key revocation)** aborts in-flight downloads; and **Stage C (`Pre-Install / Pre-Reboot Commit Check`)** intercepts devices that *already downloaded* the file hours earlier right before they install/reboot at 3:00 AM!
-
-### Part B: Worked C# Solution (`Chapter26.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter26
-{
-    [TestMethod]
-    public void Emergency_kill_switch_halts_scan_download_and_pre_install_commit_stages_immediately()
-    {
-        EmergencyKillSwitchAndRingGate gate = new EmergencyKillSwitchAndRingGate();
-
-        Assert.IsTrue(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ScanDiscovery));
-        Assert.IsTrue(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ContentDownload));
-        Assert.IsTrue(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.PreInstallCommit));
-
-        // Canary ring breaches error rate threshold (2.5% > 0.5% max allowed): auto-triggers kill-switch!
-        GateDecision decision = gate.EvaluateRingProgression(
-            new RingHealthMetrics(RingIndex: 1, SampleCount: 5_000, ElapsedBakeMinutes: 15, ObservedErrorRate: 0.025, ObservedP99LatencyMs: 40),
-            packageId: "pkg-bad-driver",
-            valetKeyPrefix: "sas-token-99",
-            minRequiredSamples: 10_000,
-            minRequiredBakeMinutes: 60,
-            maxAllowedErrorRate: 0.005,
-            maxAllowedP99LatencyMs: 200);
-
-        Assert.AreEqual(GateDecision.AutoRollbackAndKill, decision);
-
-        // All three client lifecycle stages are now blocked (including devices that already downloaded the file!)
-        Assert.IsFalse(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ScanDiscovery));
-        Assert.IsFalse(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ContentDownload));
-        Assert.IsFalse(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.PreInstallCommit));
-    }
-
-    [TestMethod]
-    public void Canary_ring_gate_holds_until_both_minimum_sample_size_and_bake_time_are_met()
-    {
-        EmergencyKillSwitchAndRingGate gate = new EmergencyKillSwitchAndRingGate();
-
-        GateDecision earlyDecision = gate.EvaluateRingProgression(
-            new RingHealthMetrics(RingIndex: 0, SampleCount: 500, ElapsedBakeMinutes: 120, ObservedErrorRate: 0.001, ObservedP99LatencyMs: 25),
-            packageId: "pkg-good",
-            valetKeyPrefix: "sas-ok",
-            minRequiredSamples: 10_000,
-            minRequiredBakeMinutes: 60,
-            maxAllowedErrorRate: 0.005,
-            maxAllowedP99LatencyMs: 200);
-
-        Assert.AreEqual(GateDecision.HoldForMoreSamples, earlyDecision);
-
-        GateDecision readyDecision = gate.EvaluateRingProgression(
-            new RingHealthMetrics(RingIndex: 0, SampleCount: 15_000, ElapsedBakeMinutes: 65, ObservedErrorRate: 0.001, ObservedP99LatencyMs: 25),
-            packageId: "pkg-good",
-            valetKeyPrefix: "sas-ok",
-            minRequiredSamples: 10_000,
-            minRequiredBakeMinutes: 60,
-            maxAllowedErrorRate: 0.005,
-            maxAllowedP99LatencyMs: 200);
-
-        Assert.AreEqual(GateDecision.Proceed, readyDecision);
-    }
-}
-
-file enum RolloutLifecycleStage : byte
-{
-    ScanDiscovery = 1,
-    ContentDownload = 2,
-    PreInstallCommit = 3
-}
-
-file enum GateDecision : byte
-{
-    Proceed = 1,
-    HoldForMoreSamples = 2,
-    AutoRollbackAndKill = 3
-}
-
-file sealed record RingHealthMetrics(
-    int RingIndex,
-    long SampleCount,
-    int ElapsedBakeMinutes,
-    double ObservedErrorRate,
-    double ObservedP99LatencyMs);
-
-file sealed class EmergencyKillSwitchAndRingGate
-{
-    private readonly HashSet<string> _killedPackageIds = new HashSet<string>(StringComparer.Ordinal);
-    private readonly HashSet<string> _revokedValetKeyPrefixes = new HashSet<string>(StringComparer.Ordinal);
-
-    public long LastKillSwitchVersion { get; private set; }
-
-    public void TriggerEmergencyKillSwitch(string packageId, string valetKeyPrefix, long killVersion)
-    {
-        _killedPackageIds.Add(packageId);
-        _revokedValetKeyPrefixes.Add(valetKeyPrefix);
-        if (killVersion > LastKillSwitchVersion)
-        {
-            LastKillSwitchVersion = killVersion;
-        }
-    }
-
-    public bool IsOperationPermitted(string packageId, string? valetKeyPrefix, RolloutLifecycleStage stage)
-    {
-        if (_killedPackageIds.Contains(packageId))
-        {
-            return false;
-        }
-
-        if (stage == RolloutLifecycleStage.ContentDownload &&
-            valetKeyPrefix is not null &&
-            _revokedValetKeyPrefixes.Contains(valetKeyPrefix))
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    public GateDecision EvaluateRingProgression(
-        RingHealthMetrics metrics,
-        string packageId,
-        string valetKeyPrefix,
-        long minRequiredSamples,
-        int minRequiredBakeMinutes,
-        double maxAllowedErrorRate,
-        double maxAllowedP99LatencyMs)
-    {
-        if (metrics.SampleCount >= 100 &&
-            (metrics.ObservedErrorRate > maxAllowedErrorRate || metrics.ObservedP99LatencyMs > maxAllowedP99LatencyMs))
-        {
-            TriggerEmergencyKillSwitch(packageId, valetKeyPrefix, LastKillSwitchVersion + 1);
-            return GateDecision.AutoRollbackAndKill;
-        }
-
-        if (metrics.SampleCount < minRequiredSamples || metrics.ElapsedBakeMinutes < minRequiredBakeMinutes)
-        {
-            return GateDecision.HoldForMoreSamples;
-        }
-
-        return GateDecision.Proceed;
-    }
-}
-```
-
----
-
-## Section 27: Production AI and Agentic Engineering Systems
-
-### Part A: Worked Questionnaire Answers
-
-1. **LLMs as bounded distributed components.** An LLM is high-latency (`1-30s`), non-deterministic, context-window-bounded, and vulnerable to prompt injection and parameter hallucination. Wrap it in **strict JSON Schema validation**, **bounded context pagination**, **grounded citations**, and **Read-Only vs Write-Authorized capability sandboxes**.
-2. **Model Context Protocol (`MCP`) primitives and transports.** An MCP Host/Client communicates with domain MCP Servers over `stdio` or `Streaming HTTP/SSE` using three primitives: **Resources** (URI-addressed read-only data), **Tools** (JSON-Schema-validated executable functions), and **Prompts** (parameterized workflow templates).
-3. **Four rules for hallucination-resistant MCP Tools.** (1) Expose domain-scoped tools with explicit, bounded parameters (`lookbackMinutes [1..120]`) rather than raw unbounded query strings; (2) return **actionable, self-correcting validation errors**; (3) enforce hard **output row/byte ceilings (`<= 20 KB`)** with pagination cursors; and (4) physically separate **Read-Only investigation tools/credentials** from mutating tools.
-4. **LLM-Structured Knowledge Bases (`PolicyWiki / TSGs`).** Human wikis fail when fixed-token chunking separates preconditions from commands. Structure TSGs with (1) **YAML metadata frontmatter** (`service`, `error_codes`), (2) **explicit symptom-to-query decision trees** in code blocks, (3) **heading-aligned chunking with prepended breadcrumb/safety headers**, and (4) verification against the **Git repository and Code Graph**.
-5. **Hybrid Retrieval and Reciprocal Rank Fusion (`RRF`).** Dense vector embeddings capture conceptual paraphrases but blur exact hex codes (`0x80072EE2`) and method names; BM25 lexical search finds exact tokens but misses paraphrases; Code Graph traversal follows resolved `CALLS/IMPLEMENTS` edges. **RRF** combines rankings via $\text{RRF}(d) = \sum_{m} \frac{1}{k + \text{rank}_m(d)}$ ($k = 60$), requiring zero raw-score calibration and boosting consensus hits.
-6. **Spec-Driven Multi-Agent Workflows.** Coordinate parallel coding/review agents via (1) a written **Specification & Task Dependency DAG (`todos + todo_deps`)**, (2) an **isolated Git Worktree per agent (`git worktree add`)** to prevent filesystem/build contention, (3) **automated verification gates (`build + test + stylefix + xmldoc + PR review`)**, and (4) **durable Session Checkpoints** at verified boundaries.
-
-### Part B: Worked C# Solution (`Chapter27.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter27
 {
     [TestMethod]
     public void Mcp_tool_schema_gatekeeper_rejects_mutating_calls_from_readonly_agents_and_catches_hallucinated_args()
@@ -5804,24 +5209,24 @@ file static class HybridRrfRetriever
 
 ---
 
-## Section 28: System Design Methodology and Architecture Reviews
+## Section 25: System Design Methodology and Architecture Reviews
 
 ### Part A: Worked Questionnaire Answers
 
 1. **The Six Phases of Principal System Design.** (1) **Functional Requirements (`User Stories`, 3–5 min)**: plain-English actor stories and out-of-scope boundaries; (2) **Technical / Non-Functional Requirements & Sizing (`4–6 min`)**: RPS, storage math, `p99` latency, and per-workflow CAP/PACELC posture; (3) **Microservice Identification (`Depth vs Breadth`, 3–5 min)**: grouping around domain aggregates; (4) **Logical Block Diagram (`5–7 min`)**: Control/Data Plane separation and sync (`--->`) vs async (`- - ->`) flows; (5) **Three-Tier Deep Dive (`20–25 min`)**: Application, Cache, and Storage tiers for the 1–2 hardest services; and (6) **Bottlenecks, SPOFs & Trade-Off Defense (`5–8 min`)**.
 2. **Depth-Oriented vs Breadth-Oriented Systems.** A **Depth-Oriented System** (Distributed Rate Limiter, Key-Value Store, Web Crawler) has only 1–2 microservices and spends 80% of the session inside storage/consensus/algorithmic internals. A **Breadth-Oriented System** (E-Commerce, Ride-Sharing, Atlas) spans 4–6 collaborating microservices across control and data planes, requiring a clean Logical Block Diagram in Phase 4 before zooming into 1–2 critical services in Phase 5.
-3. **The Phase 5 Three-Tier Checklist.** **Application Tier**: concrete REST/gRPC API signatures, idempotency headers, `HTTP 202` LROs, stateless VM sizing (`30,000 / T_ms` or `~8,000 RPS`), and L4/L7 load balancing + Shuffle Sharding. **Cache Tier**: L1/L2 topology or Zero-Dependency Stamp Snapshot + Delta Queue, exact cache keys, eviction (`W-TinyLFU`), and stampede/penetration/stale-race defenses. **Storage Tier**: SQL vs NoSQL vs Columnar Lakehouse choice, exact `PartitionKey + ClusteringKey` schema, B+Tree vs LSM-Tree vs Parquet Row Groups, sharding scheme, replication factor (`N=3`), quorum/consensus rules, and hot-key/fan-out coalescing.
+3. **The Phase 5 Three-Tier Checklist.** **Application Tier**: concrete REST/gRPC API signatures, idempotency headers, `HTTP 202` LROs, stateless VM sizing (`30,000 / T_ms` or `~8,000 RPS`), and L4/L7 load balancing + Shuffle Sharding. **Cache Tier**: L1/L2 topology or Zero-Dependency Stamp Snapshot + Delta Queue, exact cache keys, eviction (`W-TinyLFU`), and stampede/penetration/stale-race defenses. **Storage Tier**: SQL vs NoSQL vs Columnar choice, exact `PartitionKey + ClusteringKey` schema, B+Tree vs LSM-Tree vs Parquet Row Groups, sharding scheme, replication factor (`N=3`), quorum/consensus rules, and hot-key/fan-out coalescing.
 4. **Why deterministic canary hashing beats pre-inserting 500M assignment rows.** Computing `Hash(RolloutId + ":" + DeviceId) % 100 < targetPercent` requires **zero database writes** when a rollout starts or advances phases, and because the bucket `0..99` for `(RolloutId, DeviceId)` is deterministic, every device in the `1%` canary automatically stays in the `10%` and `50%` cohorts as the threshold expands.
-5. **End-to-end Atlas European Firmware Rollout.** The binary uploads directly to EU Quarantine/Vault Storage via a **Valet Key** SAS URL (`SHA-256` dedup, malware scan, HSM sign, P2P DO metadata), publishing a 1 KB **Claim Check** event. The **Rollout Orchestrator** validates the package DAG via **Kahn's Topological Sort**, prevents concurrent rollout Write Skew via a **filtered unique index**, and progresses phases under an **etcd lease with a monotonic `CoordinatorEpoch` fencing token**. Regional Data Plane stamps hydrate pre-compiled **Composite ASTs** via **Snapshots + Delta Queues** and pseudonymize EU customer identifiers through a **Regional Privacy Mapping Table**.
-6. **Surviving a 10M-device reconnect storm.** (1) Devices reconnect with **Exponential Backoff + Full Jitter**; (2) TLS 1.3 **Session Tickets** avoid repeating asymmetric crypto handshakes; (3) the gateway's **Priority Load Shedder** drops `P2` background telemetry (`503 + Retry-After`) when host utilization exceeds 80%, preserving `P0` rollback commands; and (4) **Kafka Load Leveling** + **Claim-Check Batch Coalescing** buffers accepted writes ahead of Cassandra and Delta Lake.
+5. **End-to-end Atlas European Firmware Rollout.** The binary uploads directly to EU Vault Storage via a **Valet Key** SAS URL (`SHA-256` dedup and code signing), publishing a 1 KB **Claim Check** event. The **Rollout Orchestrator** validates the package DAG via **Kahn's Topological Sort**, prevents concurrent rollout Write Skew via a **filtered unique index**, and progresses phases under an **etcd lease with a monotonic `CoordinatorEpoch` fencing token**. Regional Data Plane stamps hydrate pre-compiled **Composite ASTs** via **Snapshots + Delta Queues** and pseudonymize EU customer identifiers through a **Regional Privacy Mapping Table**.
+6. **Surviving a 10M-device reconnect storm.** (1) Devices reconnect with **Exponential Backoff + Full Jitter**; (2) TLS 1.3 **Session Tickets** avoid repeating asymmetric crypto handshakes; (3) the gateway's **Priority Load Shedder** drops `P2` background telemetry (`503 + Retry-After`) when host utilization exceeds 80%, preserving `P0` rollback commands; and (4) **Kafka Load Leveling** + **Claim-Check Batch Coalescing** buffers accepted writes ahead of Cassandra and Parquet storage.
 
-### Part B: Worked C# Solution (`Chapter28.cs`)
+### Part B: Worked C# Solution (`Chapter25.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter28
+public sealed class Chapter25
 {
     [TestMethod]
     public void Atlas_canary_cohort_hasher_is_monotonic_as_rollout_phase_expands()
@@ -5912,7 +5317,7 @@ file static class AtlasRolloutPlane
 
 ---
 
-## Section 29: Principal Leadership and Behavioral Execution
+## Section 26: Principal Leadership and Behavioral Execution
 
 ### Part A: Worked Questionnaire Answers
 
@@ -5923,13 +5328,13 @@ file static class AtlasRolloutPlane
 5. **Case Studies 3, 5, 7, & 8 (`GDPR Privacy Mapping Tables`, `Deployment Journal & ML Grammar`, `78x Telemetry Pipeline`, & `1.4B-Device Driver Ranking / < 5s Kill-Switch`).** Partnering with legal counsel turned an EU GDPR logging blocker into **Regional Privacy Mapping Tables**; accepting peer criticism evolved a mutable catalog submission schema into an immutable **Deployment Journal**; quantifying the **87% 200-tenant fan-out drop** drove a Claim-Check batching redesign achieving a **$78\times$ speedup (`1.3 -> 102.2 MB/s`)** verified via **Testing in Production**; and combining **Bloom-filtered inverted indexes** with a **multi-stage `< 5-second` kill-switch** protected 1.4B devices across scan, download, and pre-install phases.
 6. **Philosophical Questions & Reverse Interviewing.** Answer philosophical prompts using the **60-Second Direct-Then-Evidence Rule** (state your principle directly in two sentences, support with a brief concrete example, avoid defensiveness or blaming others). In reverse interviewing, always prepare open-ended diagnostic and cultural questions, and close when rapport is strong with: *"Based on my background and our conversation today, is there anything that makes you question whether I would be a strong fit for this role?"*
 
-### Part B: Worked C# Solution (`Chapter29.cs`)
+### Part B: Worked C# Solution (`Chapter26.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter29
+public sealed class Chapter26
 {
     [TestMethod]
     public void Tier_dependency_validator_rejects_synchronous_hot_path_calls_to_lower_tier_services()

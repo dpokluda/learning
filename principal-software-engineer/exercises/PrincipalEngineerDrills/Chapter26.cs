@@ -4,109 +4,46 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter26
 {
     [TestMethod]
-    public void Emergency_kill_switch_halts_scan_download_and_pre_install_commit_stages_immediately()
+    public void Tier_dependency_validator_rejects_synchronous_hot_path_calls_to_lower_tier_services()
     {
-        EmergencyKillSwitchAndRingGate gate = new EmergencyKillSwitchAndRingGate();
+        ServiceDependencyRule[] dependencies =
+        [
+            new ServiceDependencyRule(CallerTier: 1, TargetTier: 1, IsSynchronousHotPath: true),
+            new ServiceDependencyRule(CallerTier: 1, TargetTier: 2, IsSynchronousHotPath: false),
+            new ServiceDependencyRule(CallerTier: 1, TargetTier: 2, IsSynchronousHotPath: true)
+        ];
 
-        Assert.IsTrue(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ScanDiscovery));
-        Assert.IsTrue(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ContentDownload));
-        Assert.IsTrue(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.PreInstallCommit));
-
-        // Canary ring breaches error rate threshold (2.5% > 0.5% max allowed): auto-triggers kill-switch!
-        GateDecision decision = gate.EvaluateRingProgression(
-            new RingHealthMetrics(RingIndex: 1, SampleCount: 5_000, ElapsedBakeMinutes: 15, ObservedErrorRate: 0.025, ObservedP99LatencyMs: 40),
-            packageId: "pkg-bad-driver",
-            valetKeyPrefix: "sas-token-99",
-            minRequiredSamples: 10_000,
-            minRequiredBakeMinutes: 60,
-            maxAllowedErrorRate: 0.005,
-            maxAllowedP99LatencyMs: 200);
-
-        Assert.AreEqual(GateDecision.AutoRollbackAndKill, decision);
-
-        // All three client lifecycle stages are now blocked (including devices that already downloaded the file!)
-        Assert.IsFalse(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ScanDiscovery));
-        Assert.IsFalse(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.ContentDownload));
-        Assert.IsFalse(gate.IsOperationPermitted("pkg-bad-driver", "sas-token-99", RolloutLifecycleStage.PreInstallCommit));
+        Assert.IsTrue(PrincipalArchitectureGovernance.IsValidDependency(dependencies[0]));
+        Assert.IsTrue(PrincipalArchitectureGovernance.IsValidDependency(dependencies[1]));
+        Assert.IsFalse(PrincipalArchitectureGovernance.IsValidDependency(dependencies[2]));
     }
 
     [TestMethod]
-    public void Canary_ring_gate_holds_until_both_minimum_sample_size_and_bake_time_are_met()
+    public void Convergence_roi_evaluator_recommends_cancelling_migration_when_payback_exceeds_horizon()
     {
-        EmergencyKillSwitchAndRingGate gate = new EmergencyKillSwitchAndRingGate();
+        ConvergenceProposal badConvergence = new ConvergenceProposal(
+            EstimatedEngineeringMonths: 240,
+            MonthlyInfraSavingsDollars: 5_000,
+            MonthlyEngineeringCostDollars: 20_000,
+            Tier1RegressionRiskScore: 0.80);
 
-        GateDecision earlyDecision = gate.EvaluateRingProgression(
-            new RingHealthMetrics(RingIndex: 0, SampleCount: 500, ElapsedBakeMinutes: 120, ObservedErrorRate: 0.001, ObservedP99LatencyMs: 25),
-            packageId: "pkg-good",
-            valetKeyPrefix: "sas-ok",
-            minRequiredSamples: 10_000,
-            minRequiredBakeMinutes: 60,
-            maxAllowedErrorRate: 0.005,
-            maxAllowedP99LatencyMs: 200);
-
-        Assert.AreEqual(GateDecision.HoldForMoreSamples, earlyDecision);
-
-        GateDecision readyDecision = gate.EvaluateRingProgression(
-            new RingHealthMetrics(RingIndex: 0, SampleCount: 15_000, ElapsedBakeMinutes: 65, ObservedErrorRate: 0.001, ObservedP99LatencyMs: 25),
-            packageId: "pkg-good",
-            valetKeyPrefix: "sas-ok",
-            minRequiredSamples: 10_000,
-            minRequiredBakeMinutes: 60,
-            maxAllowedErrorRate: 0.005,
-            maxAllowedP99LatencyMs: 200);
-
-        Assert.AreEqual(GateDecision.Proceed, readyDecision);
+        Assert.IsFalse(PrincipalArchitectureGovernance.ShouldProceedWithConvergence(badConvergence, maxPaybackMonths: 24));
     }
 }
 
-file enum RolloutLifecycleStage : byte
+file readonly record struct ServiceDependencyRule(int CallerTier, int TargetTier, bool IsSynchronousHotPath);
+
+file readonly record struct ConvergenceProposal(
+    int EstimatedEngineeringMonths,
+    double MonthlyInfraSavingsDollars,
+    double MonthlyEngineeringCostDollars,
+    double Tier1RegressionRiskScore);
+
+file static class PrincipalArchitectureGovernance
 {
-    ScanDiscovery = 1,
-    ContentDownload = 2,
-    PreInstallCommit = 3
-}
-
-file enum GateDecision : byte
-{
-    Proceed = 1,
-    HoldForMoreSamples = 2,
-    AutoRollbackAndKill = 3
-}
-
-file sealed record RingHealthMetrics(
-    int RingIndex,
-    long SampleCount,
-    int ElapsedBakeMinutes,
-    double ObservedErrorRate,
-    double ObservedP99LatencyMs);
-
-file sealed class EmergencyKillSwitchAndRingGate
-{
-    private readonly HashSet<string> _killedPackageIds = new HashSet<string>(StringComparer.Ordinal);
-    private readonly HashSet<string> _revokedValetKeyPrefixes = new HashSet<string>(StringComparer.Ordinal);
-
-    public long LastKillSwitchVersion { get; private set; }
-
-    public void TriggerEmergencyKillSwitch(string packageId, string valetKeyPrefix, long killVersion)
+    public static bool IsValidDependency(ServiceDependencyRule rule)
     {
-        _killedPackageIds.Add(packageId);
-        _revokedValetKeyPrefixes.Add(valetKeyPrefix);
-        if (killVersion > LastKillSwitchVersion)
-        {
-            LastKillSwitchVersion = killVersion;
-        }
-    }
-
-    public bool IsOperationPermitted(string packageId, string? valetKeyPrefix, RolloutLifecycleStage stage)
-    {
-        if (_killedPackageIds.Contains(packageId))
-        {
-            return false;
-        }
-
-        if (stage == RolloutLifecycleStage.ContentDownload &&
-            valetKeyPrefix is not null &&
-            _revokedValetKeyPrefixes.Contains(valetKeyPrefix))
+        if (rule.IsSynchronousHotPath && rule.TargetTier > rule.CallerTier)
         {
             return false;
         }
@@ -114,27 +51,15 @@ file sealed class EmergencyKillSwitchAndRingGate
         return true;
     }
 
-    public GateDecision EvaluateRingProgression(
-        RingHealthMetrics metrics,
-        string packageId,
-        string valetKeyPrefix,
-        long minRequiredSamples,
-        int minRequiredBakeMinutes,
-        double maxAllowedErrorRate,
-        double maxAllowedP99LatencyMs)
+    public static bool ShouldProceedWithConvergence(ConvergenceProposal proposal, int maxPaybackMonths)
     {
-        if (metrics.SampleCount >= 100 &&
-            (metrics.ObservedErrorRate > maxAllowedErrorRate || metrics.ObservedP99LatencyMs > maxAllowedP99LatencyMs))
+        if (proposal.Tier1RegressionRiskScore > 0.50 || proposal.MonthlyInfraSavingsDollars <= 0)
         {
-            TriggerEmergencyKillSwitch(packageId, valetKeyPrefix, LastKillSwitchVersion + 1);
-            return GateDecision.AutoRollbackAndKill;
+            return false;
         }
 
-        if (metrics.SampleCount < minRequiredSamples || metrics.ElapsedBakeMinutes < minRequiredBakeMinutes)
-        {
-            return GateDecision.HoldForMoreSamples;
-        }
-
-        return GateDecision.Proceed;
+        double totalInvestment = proposal.EstimatedEngineeringMonths * proposal.MonthlyEngineeringCostDollars;
+        double paybackMonths = totalInvestment / proposal.MonthlyInfraSavingsDollars;
+        return paybackMonths <= maxPaybackMonths;
     }
 }

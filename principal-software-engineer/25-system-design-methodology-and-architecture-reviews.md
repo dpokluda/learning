@@ -1,12 +1,12 @@
-# 28: System Design Methodology and Architecture Reviews
+# 25: System Design Methodology and Architecture Reviews
 
-Knowing all twenty-seven preceding modules (quorums, consensus, B+Trees, LSM-Trees, consistent hashing, Bloom filters, caching failure modes, rate limiters, sagas, DDD bounded contexts, Kafka, capacity math, control/data plane stamps, multi-tenant fan-out, Parquet/Delta Lake, embedded DSL/Rust policy engines, testing in production, and MCP/hybrid-RAG agents) gives you the complete vocabulary of Principal engineering.
+Knowing all twenty-four preceding modules (quorums, consensus, B+Trees, LSM-Trees, columnar layouts, consistent hashing, Bloom filters, caching failure modes, rate limiters, sagas, DDD bounded contexts, Kafka, capacity math, control/data plane stamps, multi-tenant isolation, and MCP/hybrid-RAG agents) gives you the complete vocabulary of Principal engineering.
 Yet in a 45-to-60-minute System Design interview (or a high-stakes production architecture review), **how you sequence and communicate your design** matters just as much as what you know.
 Senior candidates fail Principal system design loops in two predictable ways: either they jump straight into drawing a Kafka topic and a Redis cache in minute two without scoping the functional requirements or calculating whether the dataset is 10 GB or 10 PB, or they spend forty minutes listing surface-level boxes across ten microservices (`breadth`) without ever diving deep into partition keys, race conditions, failure modes, and CAP/PACELC trade-offs (`depth`).
 
 This module gives you a battle-tested, six-phase methodology for driving any system design session or architecture review from a blank whiteboard to a defensible distributed architecture, followed by a complete, end-to-end worked walkthrough of our running example, the **Atlas** platform.
 
-> **Prerequisite:** Parts I through VI ([Modules 01](./01-distributed-systems-models-and-failure-modes.md) through [27](./27-production-ai-and-agentic-engineering-systems.md)), especially [Module 18: Capacity Planning and Asymptotic Analysis](./18-capacity-planning-and-asymptotic-analysis.md) and [Module 22: Control Plane vs Data Plane and Cell-Based Architectures](./22-control-plane-vs-data-plane-and-cell-architectures.md).
+> **Prerequisite:** Parts I through VI ([Modules 01](./01-distributed-systems-models-and-failure-modes.md) through [24](./24-production-ai-and-agentic-engineering-systems.md)), especially [Module 18: Capacity Planning and Asymptotic Analysis](./18-capacity-planning-and-asymptotic-analysis.md) and [Module 22: Control Plane vs Data Plane and Cell-Based Architectures](./22-control-plane-vs-data-plane-and-cell-architectures.md).
 
 ---
 
@@ -101,7 +101,7 @@ Let us now put the entire six-phase methodology into action on **Atlas**, bringi
 ### Phase 2: Non-Functional Requirements & Capacity Summary
 
 - **Scale**: `500M` devices across 10 regional stamps (`50M devices/stamp`); **Telemetry Writes**: `1.67M RPS` average (`5.0M RPS` peak); **Config/Rollout Reads**: `250,000 RPS` average (`1.5M RPS` peak on Patch Tuesday); **Admin Control-Plane Writes**: `500 RPS`.
-- **Storage**: Telemetry = `50 TB/day` raw (`4.2 TB/day` in Zstd-compressed **Parquet / Delta Lake** + `13.5 PB` hot 90-day Cassandra ring across $N = 3$ replicas); Device Twins = `2 TB` raw (`6 TB` replicated across 64 shards); Firmware Binaries = `500 TB` in Content-Addressable Blob Storage + CDN.
+- **Storage**: Telemetry = `50 TB/day` raw (`4.2 TB/day` in Zstd-compressed **Apache Parquet** + `13.5 PB` hot 90-day Cassandra ring across $N = 3$ replicas); Device Twins = `2 TB` raw (`6 TB` replicated across 64 shards); Firmware Binaries = `500 TB` in Content-Addressable Blob Storage + CDN.
 - **Latency & PACELC**:
   - *Control Plane & Rollout Safety Gate*: **`PC / EC` (Strict CP)**, `p99 < 200 ms` (`HTTP 202` LRO for binary ingestion). Split-brain or write skew on rollout activation is unacceptable.
   - *Data Plane Stamp Sync & Telemetry Ingestion*: **`PA / EL` (Statically Stable `99.999%` AP)**, `p99 < 50 ms`. Never drop edge telemetry or block device syncs when the central Control Plane is down.
@@ -122,12 +122,12 @@ Atlas is a **Breadth-Oriented System** with two deep internal engines (`Statical
                  | (Valet Key SAS)            | (Sync Read/Write)  | (Async Append)
                  |                            v                    v
       [ Firmware Catalog Svc ]     [ Device Twin & Sync Svc ]   [ Kafka (KRaft, 512 Partitions) ]
-      (SHA-256 Dedup, Malware       (Stamp Snapshot + Delta       /              |              \
-       Scan, HSM Sign, P2P DO)       Queue, Bloom + AST/Rust)    /               |               \
+      (SHA-256 Content-Hash         (Stamp Snapshot + Delta       /              |              \
+       Dedup & Code Signing)         Queue, Bloom + AST Eval)    /               |               \
                  ^                            ^                 v                v                v
                  |                            |        [Twin Updater]  [Claim-Check Coalescer] [Rollout Health]
                  +------------+---------------+                        (Cassandra TWCS +        (HLL + CMS +
-                              |                                         Parquet Delta Lake)      <5s Kill-Switch)
+                              |                                         Columnar Parquet)        Kill-Switch)
                    [ Rollout Orchestrator Svc ] <---------------------------------------------------+
                    (PostgreSQL SSI + Outbox + etcd Leases with Fencing Tokens)
 ```
@@ -139,19 +139,19 @@ Atlas is a **Breadth-Oriented System** with two deep internal engines (`Statical
 - **Create/Activate Rollout (`POST /v1/tenants/{tenantId}/rollouts?api-version=2026-11-01`)**:
   - Headers: `Idempotency-Key: <guid>`, `Authorization: Bearer <jwt>`.
   - Body: `{ "packageDagId": "pkg-99", "targetGroupId": "grp-eu-1", "applicabilityRule": "os >= '4.1' && battery >= 30", "phases": [{"percent": 1, "bakeMinutes": 60}, {"percent": 10, "bakeMinutes": 120}, {"percent": 100}], "maxErrorRate": 0.005 }`.
-  - Executes inside a **PostgreSQL transaction** with a **filtered unique index** (`UX_Active_Rollout_Per_Group`) to prevent **Write Skew** (Module 05), validates that the package dependency graph is acyclic using **Kahn's Topological Sort** (Module 20), parses `applicabilityRule` into an immutable **Composite AST** (Modules 14 & 25), writes `RolloutActivatedEvent` to the **Transactional Outbox** table (Module 13), and returns **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** (Module 22).
+  - Executes inside a **PostgreSQL transaction** with a **filtered unique index** (`UX_Active_Rollout_Per_Group`) to prevent **Write Skew** (Module 05), validates that the package dependency graph is acyclic using **Kahn's Topological Sort** (Module 20), parses `applicabilityRule` into an immutable **Composite AST** (Module 14), writes `RolloutActivatedEvent` to the **Transactional Outbox** table (Module 13), and returns **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** (Module 22).
 - **Device Sync & Applicability Check (`POST /v1/devices/{deviceId}/sync`)**:
   - Hit by devices polling or streaming over gRPC inside a regional **Cell / Stamp** (Module 22).
-  - Checks the in-memory **`DeniedPackageBitset` (`< 5s` Emergency Kill-Switch, Module 26)** first in `10 nanoseconds`.
+  - Checks the in-memory **`DeniedPackageBitset` (Out-of-Band Emergency Kill-Switch, Module 22)** first in `10 nanoseconds`.
   - Reads the stamp's pre-compiled catalog hydrated from the **Stamp-Local Snapshot + Incremental Change Queue** (Module 22).
-  - Runs **Bloom Filter + Inverted Index Pre-Screening** and evaluates the **Short-Circuit AST / Rust FFI Policy Engine** locally in memory in `< 50 microseconds` (Module 25; zero external `GroupsService` RPC dependency!), checks if `Hash(RolloutId + ":" + DeviceId) % 100 < currentPhasePercent` to determine deterministic canary cohort membership, and if eligible, returns a 15-minute **Valet Key** CDN download URL plus **P2P Delivery Optimization** piece hashes.
+  - Evaluates the pre-compiled **Composite AST** locally in memory in microseconds (Modules 14 & 22; zero external `GroupsService` RPC dependency!), checks if `Hash(RolloutId + ":" + DeviceId) % 100 < currentPhasePercent` to determine deterministic canary cohort membership, and if eligible, returns a 15-minute **Valet Key** CDN download URL.
 
 #### 2. Coordination, Fencing, and Storage Schemas
 
-- **Preventing Zombie Rollout Coordinators (Module 04)**: Each active rollout is driven by a regional `RolloutCoordinator` worker holding an **etcd (Raft) lease** with a 64-bit monotonic **`CoordinatorEpoch` fencing token**. When the `Rollout Health Monitor` (consuming from Kafka and maintaining a 12 KB **HyperLogLog** of updated devices and a **Sliding Window** error counter per rollout) detects `errorRate > 0.005`, it broadcasts an out-of-band **`< 5-second` Emergency Kill-Switch** frame to all stamps and increments `CoordinatorEpoch` in PostgreSQL (`WHERE @Epoch >= MaxEpoch`), fencing off any paused worker.
-- **Cassandra Hot Store + Parquet/Delta Lake Cold Store (Modules 06, 16, 23, & 24)**:
+- **Preventing Zombie Rollout Coordinators (Module 04)**: Each active rollout is driven by a regional `RolloutCoordinator` worker holding an **etcd (Raft) lease** with a 64-bit monotonic **`CoordinatorEpoch` fencing token**. When the `Rollout Health Monitor` (consuming from Kafka and maintaining a 12 KB **HyperLogLog** of updated devices and a **Sliding Window** error counter per rollout) detects `errorRate > 0.005`, it broadcasts an out-of-band **Emergency Kill-Switch** frame to all stamps (Module 22) and increments `CoordinatorEpoch` in PostgreSQL (`WHERE @Epoch >= MaxEpoch`), fencing off any paused worker.
+- **Cassandra Hot Store + Columnar Parquet Archive (Modules 06, 16, & 23)**:
   - Hot operational queries hit Cassandra (`PRIMARY KEY ((tenant_id, device_id, bucket_day), recorded_at, event_id)` with **Time-Window Compaction Strategy** and `LOCAL_QUORUM`).
-  - Analytical and security-graph queries hit the **Delta Lake / Apache Parquet Lakehouse**, fed by **Claim-Check Batch Coalescing Workers** (`ArrayPool<byte>`, flushing `256 MB` Z-Ordered Parquet files with `Split-Block Bloom Filters` on `DeviceId`).
+  - Analytical and security-graph queries hit **Apache Parquet** on object storage, fed by **Claim-Check Batch Coalescing Workers** (`ArrayPool<byte>`, flushing large coalesced Row Groups with `Min/Max` stats and `Bloom Filters` on `DeviceId`, Modules 06 & 23).
 
 ### Phase 6: Principal Trade-Off Defense Matrix
 
@@ -160,10 +160,10 @@ Here is how you defend the trade-offs explicitly:
 
 | Adversarial question from reviewer | Principal engineering defense |
 | --- | --- |
-| *"Why evaluate applicability expressions inside the Device Sync Gateway instead of calling a centralized `GroupsService` microservice?"* | Calling an external `GroupsService` synchronously on `1.5M RPS` during a Patch Tuesday spike violates **Static Stability** (Module 22), turns a Tier-2 service into a Tier-1 SPOF, and adds datacenter RTT tail amplification. Hydrating pre-compiled **Composite ASTs** via **Periodic Snapshots + Incremental Change Queues** lets every stamp evaluate 10,000 rules locally in `< 3 ms` with `99.999%` autonomy. |
+| *"Why evaluate applicability expressions inside the Device Sync Gateway instead of calling a centralized `GroupsService` microservice?"* | Calling an external `GroupsService` synchronously on `1.5M RPS` during a Patch Tuesday spike violates **Static Stability** (Module 22), turns a Tier-2 service into a Tier-1 SPOF, and adds datacenter RTT tail amplification. Hydrating pre-compiled **Composite ASTs** via **Periodic Snapshots + Incremental Change Queues** lets every stamp evaluate rules locally in memory with `99.999%` autonomy. |
 | *"Why use deterministic hashing (`Hash(RolloutId + DeviceId) % 100 < phasePct`) for canary cohorts instead of storing a `DeviceRolloutAssignment` row for all 500M devices in PostgreSQL?"* | Inserting 500 million assignment rows when a rollout starts would create a multi-minute write storm (`500 GB` of B+Tree churn). Deterministic hashing assigns devices to the `1% -> 10% -> 50%` cohorts with **zero database writes**, and because `Hash(...) % 100` is fixed per `(RolloutId, DeviceId)`, a device in the `1%` canary automatically stays in the `10%` and `50%` cohorts as the threshold expands! |
-| *"Why not flush telemetry events directly to per-tenant Parquet files on every 10 MB incoming blob?"* | When a single `10 MB` blob spans `200 tenants`, flushing immediately performs 200 tiny `50 KB` object-store writes (`5 seconds` of metadata latency overhead), collapsing throughput by **87%** and creating the **Parquet Small-File Problem** (Modules 23 & 24). Coalescing per-tenant buffers in memory across batches via Claim-Check workers yields a **$78\times$ throughput increase** and writes optimal `256 MB` Row Groups. |
-| *"What happens if a defective firmware update starts causing boot failures at 2:00 PM after 2 million devices have already downloaded the binary for a 3:00 AM maintenance window?"* | A normal catalog publish takes 30 minutes and only stops new `Scan` requests (`Stage A`). Atlas's **`< 5-Second` Multi-Stage Emergency Kill-Switch** (Module 26) simultaneously updates the gateway `DeniedPackageBitset` (`Stage A`), revokes CDN `Valet-Key` tokens (`Stage B`), and rejects the client agent's mandatory **`PreInstallCommit` check** (`Stage C`) at 3:00 AM before the binary is installed! |
+| *"Why not flush telemetry events directly to per-tenant Parquet files on every 10 MB incoming blob?"* | When a single `10 MB` blob spans `200 tenants`, flushing immediately performs 200 tiny `50 KB` object-store writes (`5 seconds` of metadata latency overhead), collapsing throughput by 85–90% and creating the **Parquet Small-File Problem** (Modules 06 & 23). Coalescing per-tenant buffers in memory across batches via Claim-Check workers restores sequential I/O and writes optimal `256 MB` Row Groups. |
+| *"What happens if a defective firmware update starts causing boot failures at 2:00 PM after 2 million devices have already downloaded the binary for a 3:00 AM maintenance window?"* | A normal catalog publish takes 30 minutes and only stops new `Scan` requests (`Stage A`). Atlas's **Out-of-Band Multi-Stage Emergency Kill-Switch** (Module 22) simultaneously updates the gateway `DeniedPackageBitset` (`Stage A`), revokes CDN `Valet-Key` tokens (`Stage B`), and rejects the client agent's mandatory **`PreInstallCommit` check** (`Stage C`) at 3:00 AM before the binary is installed! |
 
 ---
 
@@ -172,7 +172,7 @@ Here is how you defend the trade-offs explicitly:
 A Principal engineer drives a system design session by imposing structure before drawing boxes: **Phase 1 (Functional User Stories)**, **Phase 2 (Non-Functional SLAs, Capacity Math, and CAP/PACELC split)**, **Phase 3 (Domain Microservice Identification and Depth-vs-Breadth framing)**, **Phase 4 (Logical Block Diagram with Control/Data Plane split and Sync vs Async flows)**, **Phase 5 (Three-Tier Deep Dive across Application, Cache, and Storage)**, and **Phase 6 (Failure-Mode, Hotspot, and Trade-Off Defense)**.
 Every box on the diagram must justify its existence by solving a concrete bottleneck calculated in Phase 2, and every stateful store must name its partition key, replication topology, and failure-recovery path.
 
-To test your mastery of this methodology before moving to Module 29, take five minutes to run **Phases 1 through 3** on a changed problem: **"Design a Global Distributed Rate Limiter & Quota Service for a Multi-Region Cloud API Gateway (serving 2 million RPS across 10 regions)."**
+To test your mastery of this methodology before moving to Module 26, take five minutes to run **Phases 1 through 3** on a changed problem: **"Design a Global Distributed Rate Limiter & Quota Service for a Multi-Region Cloud API Gateway (serving 2 million RPS across 10 regions)."**
 First, is this a **Depth-Oriented** or **Breadth-Oriented** problem?
 Second, what is its **PACELC** classification if a banking customer requires hard global quota caps versus if a SaaS customer prefers never blocking valid API traffic during a cross-region fiber cut?
 Third, how do you combine **local in-memory Token Buckets (with batch token reservations)** and **regional Redis Lua clusters** so that `99%` of requests are checked in `< 100 nanoseconds` with zero network calls?
