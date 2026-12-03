@@ -80,8 +80,8 @@ Halve the estimates if you are reading the prose without doing the exercises.
 | # | Module | What it makes you able to do | Time |
 | --- | --- | --- | --- |
 | 18 | [Capacity planning and asymptotic analysis](./18-capacity-planning-and-asymptotic-analysis.md) | Connect Big-O complexity to hardware cache/disk/network latency tiers; size fleets, bandwidth, and multi-year storage with Little's Law | 2.25 h |
-| 19 | [Trees, tries, and spatial indexing](./19-trees-tries-and-spatial-indexing.md) | Use BSTs, AVL, Red-Black, B+Trees, tree perimeter/DLL/sibling algorithms, prefix/radix tries, and 2D Quad-Trees | 2.75 h |
-| 20 | [Hash tables, heaps, and graphs](./20-hash-tables-heaps-and-graphs.md) | Reason about open addressing, Robin Hood hashing, heaps, classic & external sorts, BFS/DFS, Dijkstra, and topological sort | 3.0 h |
+| 19 | [Trees, tries, and spatial indexing](./19-trees-tries-and-spatial-indexing.md) | Use BSTs, AVL, Red-Black, Skip Lists, `.NET SortedList/SortedDictionary`, prefix/radix tries, and 2D Quad-Trees | 2.75 h |
+| 20 | [Hash tables, heaps, and graphs](./20-hash-tables-heaps-and-graphs.md) | Reason about `.NET Dictionary/FrozenDictionary`, Robin Hood hashing, Ring Buffers, heaps, classic & external sorts, BFS/DFS, Dijkstra, and topological sort | 3.0 h |
 | 21 | [Dynamic programming, greedy algorithms, and coding patterns](./21-dynamic-programming-greedy-and-coding-patterns.md) | Distinguish optimal substructure from greedy choice (including Prim's/Kruskal's MST) and apply the 20 essential coding patterns | 3.0 h |
 
 **Part V subtotal: 11.0 hours.**

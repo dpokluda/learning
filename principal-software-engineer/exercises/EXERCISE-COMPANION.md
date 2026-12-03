@@ -25,8 +25,8 @@
 | [Section 16](#section-16-wide-column-and-dynamo-family-stores-bigtable-dynamo-cassandra) | 16 BigTable, Dynamo & Cassandra | BigTable's 3-level hierarchy resolves tablets in $\le 3$ hops (0 when cached); Cassandra hashes `PartitionKey` and sorts `ClusteringKey` for intra-partition range scans. |
 | [Section 17](#section-17-distributed-streaming-and-log-centric-systems-kafka) | 17 Apache Kafka | Partition Leaders expose records only up to the ISR High-Water Mark (`HWM`), deduplicate Idempotent Producer `(PID, SeqNum)` batches, and cap active group consumers at partition count. |
 | [Section 18](#section-18-capacity-planning-and-asymptotic-analysis) | 18 Capacity Planning & Big-O | Little's Law ($L = \lambda W$), $30{,}000 / T_{\text{ms}}$ headroom server sizing, and $10^8$-second 3-year storage math size production fleets deterministically. |
-| [Section 19](#section-19-trees-tries-and-spatial-indexing) | 19 Trees, Tries & Spatial | AVL rotations keep sorted inserts balanced in $O(\log N)$; binary trees convert to DLLs in place and print boundary perimeters; Prefix Tries resolve autocomplete, LPM, and string sorting; Quad-Trees subdivide 2D space. |
-| [Section 20](#section-20-hash-tables-heaps-and-graphs) | 20 Hash Tables, Heaps & Graphs | Robin Hood open addressing preserves probes across Tombstones; Floyd's `Heapify` runs in $O(N)$; Selection, Insertion, Bubble, Merge, and Hoare/Lomuto QuickSort sort in place/buffer; Kahn's Topological Sort, Dijkstra, Union-Find, and DAG path counting solve graph dependencies. |
+| [Section 19](#section-19-trees-tries-and-spatial-indexing) | 19 Trees, Tries, Skip Lists & Spatial | AVL rotations keep sorted inserts balanced in $O(\log N)$; Skip Lists search across multi-level forward pointers; Prefix Tries resolve autocomplete and LPM; Quad-Trees subdivide 2D space. |
+| [Section 20](#section-20-hash-tables-heaps-and-graphs) | 20 Hash Tables, Ring Buffers, Heaps & Graphs | Robin Hood open addressing preserves probes across Tombstones; Floyd's `Heapify` runs in $O(N)$; Selection, Insertion, Bubble, Merge, and QuickSort sort in place/buffer; Ring Buffers, Kahn's Topological Sort, Dijkstra, and Union-Find solve queuing and graph dependencies. |
 | [Section 21](#section-21-dynamic-programming-greedy-and-coding-patterns) | 21 DP, Greedy & Coding Patterns | Backward 1D tabulation solves 0/1 Knapsack in $O(C)$ space; Earliest-Finish Greedy and Prim's MST solve interval and spanning-tree optimization; Monotonic Stack, Sliding Window, and Two Heaps run in optimal bounds. |
 | [Section 22](#section-22-control-plane-vs-data-plane-and-cell-architectures) | 22 Control/Data Plane & Cells | Zero-dependency stamp caches hydrate snapshots and replay incremental delta queues with version monotonicity; Shuffle Sharding yields $\binom{N}{k}$ virtual shards. |
 | [Section 23](#section-23-multi-tenant-isolation-and-noisy-neighbor-economics) | 23 Multi-Tenant Isolation | Tenant batch coalescing eliminates multi-tenant fan-out flush amplification; Deficit Round-Robin (`DRR`) prevents mega-tenants from starving small tenants. |
@@ -761,15 +761,15 @@ public sealed class Chapter18
 ### Part A: Active Recall Questionnaire
 
 1. Why does inserting sorted keys into an unbalanced **Binary Search Tree (`BST`)** degrade lookup time from $O(\log N)$ to $O(N)$, and how do **AVL Trees** (`BF in {-1, 0, +1}`, 4 rotations `LL, RR, LR, RL`) and **Red-Black Trees** (color invariants, $\le 2$ / $\le 3$ rotations) trade off lookup height against mutation cost?
-2. State the visiting order and space complexity of **Preorder**, **Inorder** (including iterative stack-based Inorder), **Postorder**, and **Level-Order (`BFS`)** traversals, and explain how to **validate a BST in $O(N)$ time**, find the **Inorder Successor in $O(H)$ time**, and find the **$N$-th Highest Element** via Reverse Inorder.
-3. Explain how to **convert a Binary Tree to a Doubly Linked List in-place** in $O(N)$ time and $O(1)$ heap allocations, how to **print the Tree Perimeter (Boundary Traversal)** without duplicating corner leaves, and how to **connect all level-order siblings in $O(1)$ extra space** using `current` and `last` pointers.
-4. Compare a **Standard Prefix Trie** with a path-compressed **Radix (Patricia) Tree**. Why do exact lookup, `StartsWith` prefix search, **Longest-Prefix Match (`LPM`)**, counting all words, and **sorting an array of strings via a Trie** run without full-key comparisons across $N$ items?
+2. How does a **Skip List** achieve $O(\log N)$ expected search and update time without global tree rotations, why do RocksDB `MemTable`s and Redis `ZSET`s prefer Skip Lists over Red-Black Trees for concurrent writes, and when should a C# engineer choose **`.NET SortedList<TKey, TValue>`** over **`SortedDictionary<TKey, TValue>`**?
+3. State the visiting order and space complexity of **Preorder**, **Inorder** (including iterative `Stack<T>` Inorder to avoid `.NET` `StackOverflowException` on deep trees), **Postorder**, and **Level-Order (`BFS`)** traversals, and explain how to **validate a BST in $O(N)$ time** and find the **Inorder Successor in $O(H)$ time**.
+4. Compare a **Standard Prefix Trie** with a path-compressed **Radix (Patricia) Tree**. Why do exact lookup, `StartsWith` prefix search, and **Longest-Prefix Match (`LPM`)** run in $O(L)$ time independent of $N$, and how does `.NET 9+` `GetAlternateLookup<ReadOnlySpan<char>>()` eliminate string allocations during Radix/Trie traversal?
 5. Why does a standard 1D composite B+Tree index on `(Latitude, Longitude)` perform poorly on 2D bounding-box queries, and how does a **Point Quad-Tree** recursively subdivide 2D space (`NW, NE, SW, SE`) and prune non-intersecting subtrees during `QueryRange`?
 6. Explain how a **Geohash** interleaves latitude and longitude bits into a 1D string prefix so any B+Tree or LSM-Tree can execute 2D spatial proximity queries, and why you must query **all 9 neighbor cells** to avoid boundary blind spots.
 
 ### Part B: Hands-On C# Drill (`Chapter19.cs`)
 
-**The invariant to implement:** Implement `AvlTree` (with `LL, RR, LR, RL` rebalancing rotations, `IsValidBst()`, and `FindInorderSuccessor()`), `BinaryTreeAlgorithms` (`TraverseInOrderIterative`, `ConvertBinaryTreeToDoublyLinkedList`, and `GetTreeBoundaryPerimeter`), `PrefixTrie` (supporting sorted `GetWordsWithPrefix` autocomplete, `LongestPrefixMatch`, `CountWords`, and `SortArrayWithTrie`), and `QuadTree` (recursive 4-quadrant subdivision and bounding-box `QueryRange`).
+**The invariant to implement:** Implement `AvlTree` (with `LL, RR, LR, RL` rebalancing rotations, `IsValidBst()`, and `FindInorderSuccessor()`), `BinaryTreeAlgorithms.TraverseInOrderIterative`, `SkipList` (multi-level forward pointer search and insertion), `PrefixTrie` (supporting sorted `GetWordsWithPrefix` autocomplete and `LongestPrefixMatch`), and `QuadTree` (recursive 4-quadrant subdivision and bounding-box `QueryRange`).
 
 **Starter stub:**
 
@@ -798,7 +798,7 @@ public sealed class Chapter19
     }
 
     [TestMethod]
-    public void Binary_tree_to_doubly_linked_list_and_boundary_perimeter_and_sibling_links_preserve_order()
+    public void Skip_list_maintains_sorted_order_and_multi_level_search_and_iterative_inorder_traversal_succeeds()
     {
         throw new NotImplementedException();
     }
@@ -811,16 +811,16 @@ public sealed class Chapter19
 
 ### Part A: Active Recall Questionnaire
 
-1. Compare **Separate Chaining** (including how .NET's `Dictionary<TKey, TValue>` uses contiguous `buckets[] + entries[]` struct arrays instead of heap linked-list nodes) with **Open Addressing (Linear Probing)**, and explain the seven classic hashing drills (disjoint arrays, symmetric pairs, `a + b == c + d`, zero-sum subarray prefix map, first non-repeating integer, linked-list deduplication, and list union/intersection).
+1. Compare **Separate Chaining** (including how .NET's `Dictionary<TKey, TValue>` uses contiguous `buckets[] + entries[]` struct arrays and Lemire FastMod instead of heap linked-list nodes) with **Open Addressing (Linear Probing)**, and explain the four key .NET dictionary practices (`IEquatable<T>` on struct keys, `GetAlternateLookup<ReadOnlySpan<char>>()`, `FrozenDictionary`, and `ConcurrentDictionary.GetOrAdd` factory semantics) plus the $O(N)$ **Prefix-Sum + HashSet** subarray invariant.
 2. In Open Addressing with Linear Probing, why does deleting a key require writing a **`TOMBSTONE`** sentinel instead of marking the slot `EMPTY`, and how does **Robin Hood Hashing** reduce probe-length variance using Probe Sequence Length (`PSL`)?
 3. What is a **Hash-Flooding Denial-of-Service (`DoS`) Attack**, and how does keyed **SipHash** (or per-process randomized hash seeds) prevent it?
-4. Write the 0-based array index formulas for `Parent(i)`, `LeftChild(i)`, and `RightChild(i)` in a **Binary Heap**, and prove why **Floyd's bottom-up `Heapify`** builds a heap from an unsorted array of $N$ elements in **$O(N)$ linear time** rather than $O(N \log N)$.
-5. Compare **Selection Sort**, **Insertion Sort**, **Bubble Sort**, **Merge Sort**, and **QuickSort** (contrasting **Hoare's two-pointer partition scheme** with **Lomuto's partition scheme** and median-of-three pivot selection), and explain how **External $K$-Way Merge Sort** sorts a `10 TB` file using only `4 GB` of RAM.
-6. Compare **3-Color DFS Cycle Detection**, **DFS Backtracking Path Counting (`CountPaths`)**, and **Kahn's In-Degree BFS Queue Algorithm** for **Topological Sort** on a Directed Graph (`DAG`), and state when to use **BFS**, **Dijkstra**, **A\***, **Bellman-Ford**, and **Union-Find (`Disjoint Set`)**.
+4. Explain how a **Circular Ring Buffer** (`.NET Queue<T>` and `BoundedChannel<T>`) achieves $O(1)$ zero-allocation FIFO queuing with bitwise power-of-two wraparound, write the 0-based array index formulas for a **Binary / 4-ary Heap** (`.NET PriorityQueue<TElement, TPriority>`), and prove why **Floyd's bottom-up `Heapify`** runs in **$O(N)$ linear time**.
+5. Compare **Selection Sort**, **Bubble Sort**, **Insertion Sort**, **Merge Sort**, and **QuickSort** (including how `.NET Span<T>.Sort()` combines QuickSort, HeapSort, and InsertionSort into **IntroSort**), and explain how **External $K$-Way Merge Sort** sorts a `10 TB` file using only `4 GB` of RAM.
+6. Compare **3-Color DFS Cycle Detection** and **Kahn's In-Degree BFS Queue Algorithm** for **Topological Sort** on a Directed Graph (`DAG`), and state when to use **BFS**, **Dijkstra** (with lazy deletion in `.NET PriorityQueue`), **A\***, **Bellman-Ford**, and **Union-Find (`Disjoint Set`)**.
 
 ### Part B: Hands-On C# Drill (`Chapter20.cs`)
 
-**The invariant to implement:** Implement `RobinHoodTable` (open addressing with `Tombstone` deletion and PSL swapping), `BinaryMinHeap.HeapifyInPlace` ($O(N)$ bottom-up `SiftDown`), `SortingAlgorithms` (`SelectionSort`, `InsertionSort`, `BubbleSort`, `MergeSort`, `QuickSortHoare`, `QuickSortLomuto`), `HashSetDrills`, `GraphAlgorithms` (`TopologicalSortKahn`, `DijkstraShortestPaths`, `CountPathsInDag`), and `DisjointSet`.
+**The invariant to implement:** Implement `RobinHoodTable` (open addressing with `Tombstone` deletion and PSL swapping), `BinaryMinHeap.HeapifyInPlace` ($O(N)$ bottom-up `SiftDown`), `SortingAlgorithms` (`SelectionSort`, `InsertionSort`, `BubbleSort`, `MergeSort`, `QuickSort`), `PrefixSumSubarray.HasSubarrayWithSum`, `CircularRingBuffer<T>`, `GraphAlgorithms` (`TopologicalSortKahn`, `DijkstraShortestPaths`), and `DisjointSet`.
 
 **Starter stub:**
 
@@ -855,7 +855,7 @@ public sealed class Chapter20
     }
 
     [TestMethod]
-    public void Classic_sorting_algorithms_and_hash_table_drills_produce_exact_results()
+    public void Classic_sorting_algorithms_and_ring_buffer_and_prefix_sum_drills_produce_exact_results()
     {
         throw new NotImplementedException();
     }

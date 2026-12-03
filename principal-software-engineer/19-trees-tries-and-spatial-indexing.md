@@ -1,15 +1,15 @@
-# 19: Trees, Tries, and Spatial Indexing
+# 19: Trees, Tries, Skip Lists, and Spatial Indexing
 
-Hierarchical data structures are the workhorses of systems engineering.
+Hierarchical and ordered data structures are the workhorses of systems engineering.
 In Module 06 we saw how disk-based **B+Trees** and in-memory **LSM-Tree MemTables** power storage engines, and in Module 14 we saw how **Composite ASTs** evaluate boolean applicability rules.
-At the Principal level, you need both a command of **in-memory tree structures and their balancing invariants** (`Binary Search Trees`, `AVL Trees`, `Red-Black Trees`, `Depth-First` and `Breadth-First` traversals) and a command of the specialized trees that solve **prefix matching** (`Tries` and `Radix/Patricia Trees` for autocomplete and IP routing) and **multi-dimensional spatial queries** (`Quad-Trees`, `Geohashes`, and `R-Trees` for geospatial proximity and regional partitioning).
-This module connects the data-structure mechanics to their algorithmic patterns and production system applications.
+At the Principal level, you need both a command of **in-memory ordered structures and their balancing/concurrency trade-offs** (`Binary Search Trees`, `AVL Trees`, `Red-Black Trees`, `Skip Lists`, and `.NET`'s `SortedDictionary` vs `SortedList`), a command of **tree traversal invariants** (`Depth-First` and `Breadth-First`), and a command of the specialized trees that solve **prefix matching** (`Tries` and `Radix/Patricia Trees` for autocomplete and IP routing) and **multi-dimensional spatial queries** (`Quad-Trees`, `Geohashes`, and `R-Trees` for geospatial proximity).
+This module connects the data-structure mechanics to their .NET implementations and production system applications.
 
 > **Prerequisite:** [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md) and [Module 18: Capacity Planning and Asymptotic Analysis](./18-capacity-planning-and-asymptotic-analysis.md).
 
 ---
 
-## 1. Binary Search Trees (BSTs), AVL rotations, and Red-Black invariants
+## 1. BSTs, AVL rotations, Red-Black invariants, Skip Lists, and .NET ordered collections
 
 A **Tree** is a connected, acyclic undirected graph rooted at a single **Root** node (at `depth = 0`), where every other node has exactly one **Parent** and zero or more **Children** (nodes with zero children are **Leaf** nodes; nodes with at least one child are **Internal** nodes)[^skiena-adm].
 The **Height** $H$ of a tree is the number of edges on the longest path from the Root to a Leaf.
@@ -62,36 +62,64 @@ Look at what Rules 3 and 4 together prove mathematically:
 Because the shortest possible root-to-leaf path contains *only* Black nodes (length $B$), and the longest possible root-to-leaf path alternates `Black -> Red -> Black -> Red` (length at most $2B$), **the longest path in a Red-Black Tree is never more than twice the length of the shortest path ($H \le 2 \log_2(N + 1)$)**!
 Even better, fixing a Red-Black violation after an **insertion requires at most 2 tree rotations**, and after a **deletion requires at most 3 tree rotations** (`O(1)` structural pointer mutations, plus color flips); making Red-Black Trees faster than AVL Trees for write-heavy workloads.
 
-| Tree structure | Max height $H$ | Worst-case rotations on Insert / Delete | Where it is used in practice |
-| --- | --- | --- | --- |
-| **Unbalanced BST** | $N$ (degenerates on sorted input!) | $0$ | Never use on untrusted/monotonic production inputs. |
-| **AVL Tree** | $\approx 1.44 \log_2 N$ | $\le 2$ on insert; $O(\log N)$ on delete | Read-heavy in-memory dictionaries where lookup speed dominates. |
-| **Red-Black Tree** | $\le 2 \log_2(N + 1)$ | $\le 2$ on insert; $\le 3$ on delete ($O(1)$!) | Standard library sorted maps (`.NET SortedDictionary`, `std::map`, Linux kernel). |
-| **B+Tree (Module 06)** | $\log_b N$ ($b \approx 200\text{--}500$) | Page split / merge across $4\text{--}16\text{ KB}$ blocks | Disk & SSD storage engines (`PostgreSQL`, `InnoDB`, `SQL Server`, `NTFS`). |
+### 3. Skip Lists (Pugh, 1990): Probabilistic Multi-Level Lists for Lock-Free Concurrency
+
+If Red-Black Trees are so effective, why do LSM-Tree storage engines (`RocksDB`, `LevelDB`, `Cassandra` MemTables), Redis sorted sets (`ZSET`), and Java's `ConcurrentSkipListMap` use a **Skip List** instead of a Red-Black Tree[^pugh-skiplist]?
+Because in a multi-threaded storage engine where 64 threads insert keys into the active `MemTable` concurrently, **a Red-Black Tree rotation modifies parent and grandparent pointers high up the tree**, forcing threads to acquire coarse-grained locks or complex multi-node latches!
+
+A **Skip List** replaces deterministic tree rebalancing with a **probabilistic multi-level sorted linked list**:
+
+```
+Level 3 (Express):  [HEAD] -----------------------------------------> [ 50 ] -----------------------> NIL
+Level 2:            [HEAD] -----------------> [ 20 ] ---------------> [ 50 ] -----------------------> NIL
+Level 1:            [HEAD] -------> [ 10 ] -> [ 20 ] ---------------> [ 50 ] -> [ 70 ] -------------> NIL
+Level 0 (All keys): [HEAD] -> [5]-> [ 10 ] -> [ 20 ] -> [35] -> [42]-> [ 50 ] -> [ 70 ] -> [85] -----> NIL
+```
+
+- **Structure**: `Level 0` is a standard sorted singly linked list containing all $N$ keys. Each node is promoted to `Level 1, 2, ..., L` by flipping a fair coin ($p = 1/2$, or $p = 1/4$) upon insertion until tails appears. On average, $N/2$ nodes reach Level 1, $N/4$ reach Level 2, and the maximum level is $L_{\max} \approx \log_2 N$.
+- **Search (`O(log N)` expected)**: Start at the highest level of `HEAD`. Walk right at the current level as long as `curr.Next[level].Key < target`; when the next key would overshoot `target`, drop down one level (`level--`) and continue until reaching `Level 0`.
+- **Why Skip Lists Win for Concurrent MemTables**: Inserting a new node at height $h$ only splices `Next` pointers strictly between its immediate predecessors and successors at levels `0..h`, with **zero tree rotations**! Using atomic compare-and-swap (`Interlocked.CompareExchange(ref pred.Next[level], newNode, succ)` in C#), threads insert keys concurrently at different points of the list with **zero locks**, and a range scan simply walks `Level 0` sequentially!
+
+### 4. Choosing the Right Ordered Collection in .NET (`SortedDictionary` vs `SortedList`)
+
+In C#/.NET, two built-in generic collections maintain keys in sorted order, and confusing them is a classic performance bug:
+- **`SortedDictionary<TKey, TValue>` (and `SortedSet<T>`)**: Implemented as a **Red-Black Tree** where every entry allocates a separate `Node` object on the managed heap. Lookups, insertions, and removals all run in **$O(\log N)$** time.*(Note: `System.Collections.Immutable.ImmutableSortedSet<T>` and `ImmutableSortedDictionary<TKey, TValue>` use an **AVL Tree** with structural path-copying so readers can snapshot state lock-free!)*
+- **`SortedList<TKey, TValue>`**: Despite the name, `SortedList` is **not** a linked list! It is backed by **two contiguous flat arrays: `TKey[] keys` and `TValue[] values`** kept sorted by key.
+  - **Lookups (`TryGetValue`, index access `list.Keys[i]`)**: Run `Array.BinarySearch` in **$O(\log N)$ time with far better L1/L2 CPU cache locality and a fraction of the GC memory footprint** of `SortedDictionary` (zero per-node object headers or left/right/color fields).
+  - **Insertions and Removals at random keys**: Require `Array.Copy` to shift all subsequent array elements in **$O(N)$ time** (unless keys are appended in ascending order, which is $O(1)$ amortized!).
+  - **Principal Rule for .NET**: Use **`SortedList<TKey, TValue>`** when the dataset is small-to-medium, populated in sorted order, or read-dominated (`100:1` reads to writes); use **`SortedDictionary<TKey, TValue>`** when random insertions and deletions are frequent on large collections.
+
+| Ordered structure | Lookup / Range | Insert / Delete | Concurrency & Memory Profile | Where it is used in practice |
+| --- | --- | --- | --- | --- |
+| **Unbalanced BST** | $O(N)$ worst-case | $O(N)$ worst-case | Degenerates into a linked list on sorted inputs. | Never use on untrusted/monotonic production inputs. |
+| **AVL Tree** | $O(\log N)$ ($\le 1.44 \log_2 N$) | $\le 2$ rot. insert; $O(\log N)$ delete | Strict height balance; used with path-copying in `.NET ImmutableSortedSet<T>`. | Read-heavy in-memory sorted sets and immutable snapshots. |
+| **Red-Black Tree** | $O(\log N)$ ($\le 2 \log_2 N$) | $\le 2$ / $\le 3$ rotations ($O(1)$) | 1 heap `Node` per entry; rotations touch ancestors. | `.NET SortedDictionary<K,V>`, `SortedSet<T>`, C++ `std::map`. |
+| **Flat Sorted Arrays** | $O(\log N)$ (`BinarySearch`) | **$O(N)$** (`Array.Copy` shift) | Best L1/L2 cache locality and lowest GC footprint (2 arrays total). | **`.NET SortedList<K,V>`**, SSTable index blocks. |
+| **Skip List** | $O(\log N)$ expected | $O(\log N)$ expected (**0 rotations!**) | Lock-free concurrent `CAS` inserts; contiguous `Level 0` range scan. | **RocksDB / Cassandra `MemTable`**, **Redis `ZSET`**, `ConcurrentSkipListMap`. |
+| **B+Tree (Module 06)** | $O(\log_b N)$ ($b \approx 200\text{--}500$) | Page split / merge ($4\text{--}16\text{ KB}$) | Packed page arrays minimize disk IOPS and RAM cache misses. | Disk & SSD storage engines (`PostgreSQL`, `InnoDB`, `SQL Server`). |
 
 ---
 
-## 2. Essential tree traversals and algorithmic invariants
+## 2. Essential tree traversals and BST invariants
 
 Every recursive or iterative algorithm on a binary tree reduces to one of four canonical traversals, classified by whether they explore **depth-first** (using recursion or an explicit LIFO `Stack<Node>`, costing **$O(H)$ auxiliary space**) or **breadth-first** (using a FIFO `Queue<Node>`, costing **$O(W)$ auxiliary space**, where $W \le N/2$ is the maximum width of any level):
 
 ```
          1
-       /   \          * Preorder  (Root, Left, Right):  1 -> 2 -> 4 -> 5 -> 3  (Cloning / Serialization)
-      2     3         * Inorder   (Left, Root, Right):  4 -> 2 -> 5 -> 1 -> 3  (Sorted order in a BST!)
-     / \              * Postorder (Left, Right, Root):  4 -> 5 -> 2 -> 3 -> 1  (Bottom-up aggregation / deletion)
-    4   5             * BFS / Level-Order (by depth):   [1] -> [2, 3] -> [4, 5] (Minimum depth / level averages)
+       /   \          * Preorder  (Root, Left, Right):  1 -> 2 -> 4 -> 5 -> 3  (Top-down bounds / Serialization)
+      2     3         * Inorder   (Left, Root, Right):  4 -> 2 -> 5 -> 1 -> 3  (Sorted ascending order in a BST!)
+     / \              * Postorder (Left, Right, Root):  4 -> 5 -> 2 -> 3 -> 1  (Bottom-up aggregation / pruning)
+    4   5             * BFS / Level-Order (by depth):   [1] -> [2, 3] -> [4, 5] (Minimum depth / level width)
 ```
 
-Let us connect these four traversals to the classic binary tree interview operations and structural transformations:
+Let us examine the three foundational patterns every C# engineer should master across these traversals:
 
-### 1. Iterative In-Order Traversal with an Explicit Stack ($O(N)$ Time, $O(H)$ Space)
+### 1. Iterative In-Order Traversal with an Explicit `Stack<T>` ($O(N)$ Time, $O(H)$ Space)
 
-Recursive in-order traversal is concise, but on a skewed or deep tree ($H > 10{,}000$) it risks overflowing the thread call stack (`StackOverflowException`).
-Replacing recursion with an explicit heap-allocated `Stack<TreeNode>` gives you complete control over memory while preserving the exact `Left -> Root -> Right` visitation order.
-The invariant uses two state variables, `TreeNode? current = root` and `Stack<TreeNode> stack`: in each outer iteration, push `current` onto the stack and walk left (`current = current.Left`) until `current` hits `null`.
-At that point, the node on top of the stack has no unvisited left descendants, so pop it, record its value, and pivot into its right subtree (`current = popped.Right`).
-The loop terminates as soon as both `current is null` and `stack.Count == 0`.
+Recursive traversal is concise, but in .NET each thread has a default **1 MB call stack** (`~10,000` to `15,000` stack frames).
+On a skewed or deep tree ($H > 10{,}000$), recursive traversal crashes the entire process with an uncatchable **`StackOverflowException`**.
+Replacing recursion with an explicit heap-allocated `Stack<TreeNode>` gives you complete safety while preserving the exact `Left -> Root -> Right` visitation order:
+Maintain `TreeNode? current = root` and `Stack<TreeNode> stack`. In each outer iteration, push `current` onto the stack and walk left (`current = current.Left`) until `current` is `null`; then pop the top node (which has no unvisited left descendants), record its value, and pivot into its right subtree (`current = popped.Right`):
 
 ```csharp
 public static IReadOnlyList<int> TraverseInOrderIterative(TreeNode? root)
@@ -117,122 +145,20 @@ public static IReadOnlyList<int> TraverseInOrderIterative(TreeNode? root)
 }
 ```
 
-Every node is pushed onto `stack` once and popped once, yielding strict **$O(N)$ time** and **$O(H)$ stack space**.
+Every node is pushed onto `stack` once and popped once, yielding strict **$O(N)$ time** and **$O(H)$ heap stack space**.
 
-### 2. Validating a BST, Finding the In-Order Successor, and the $N$-th Highest Element
+### 2. Validating a BST and Finding the In-Order Successor
 
-Once you master in-order orderings, three core BST search problems follow directly:
+Two core BST operations rely directly on global ordering invariants:
+- **Validating a BST (`O(N)` time, `O(H)` space)**: Checking only `node.Left.Val < node.Val && node.Right.Val > node.Val` locally at each node is a bug—it fails whenever a left-right grandchild carries a key larger than the root! Instead, pass the valid open interval `(long minAllowed, long maxAllowed)` top-down during **Preorder** (`minAllowed < node.Val < maxAllowed`, recursing left with `(minAllowed, node.Val)` and right with `(node.Val, maxAllowed)`), or walk **Inorder (`L-Root-R`)** and verify that every visited value is strictly greater than `prevValue`.
+- **Finding the In-Order Successor in a BST (`O(H)` time, `O(1)` space)**: To find the smallest key in a BST strictly greater than `key` (the primitives behind `SortedSet<T>.GetViewBetween(lower, upper)`), walk down from `curr = root` with `int? successor = null`. Whenever `key < curr.Key`, `curr` is a valid upper bound so record `successor = curr.Key` and step left (`curr = curr.Left`) to see if an even tighter successor exists; whenever `key >= curr.Key`, step right (`curr = curr.Right`).
 
-First, **Validating a BST (`O(N)` time, `O(H)` space)** requires checking global subtree bounds, not just immediate children. A common bug is checking only `node.Left.Val < node.Val && node.Right.Val > node.Val` locally at each node, which fails whenever a left-right grandchild carries a key larger than the root. You can enforce the global BST invariant either top-down during **Preorder** by passing `(long minAllowed, long maxAllowed)` down the recursion (`minAllowed < node.Val < maxAllowed`, recursing left with `(minAllowed, node.Val)` and right with `(node.Val, maxAllowed)`), or bottom-up during **Inorder (`L-Root-R`)** by tracking `long prevValue = long.MinValue` and verifying that every visited node is strictly greater than `prevValue`.
+### 3. Level-Order (`BFS`), Postorder Aggregation, and Preorder Serialization
 
-Second, **Finding the In-Order Successor in a BST (`O(H)` time, `O(1)` space)** asks for the smallest key in the tree strictly greater than `d`. If node `d` has a non-null `Right` child, its in-order successor is the **leftmost node in `d.Right`** (found by walking `.Left` until null). If `d` has no `Right` child, its successor is the **lowest ancestor of `d` whose left subtree contains `d`**. Starting from `curr = root` with `candidate = null`, whenever `d < curr.Val` you record `candidate = curr` and step left (`curr = curr.Left`); whenever `d >= curr.Val` you step right (`curr = curr.Right`). If `d` is the maximum key in the BST, `candidate` remains `null`.
-
-Third, finding the **$N$-th Highest (Largest) Number in a BST (`O(H + N)` time)** exploits symmetry: because standard Inorder (`Left -> Visit -> Right`) visits keys in ascending order, **Reverse Inorder (`Right -> Visit -> Left`)** visits keys in strictly **descending order**. Walking `Right -> Visit -> Left` while incrementing a counter `visitedCount` returns the exact $N$-th highest node the moment `visitedCount == n`, without visiting the rest of the tree.
-
-### 3. Converting a Binary Tree to a Doubly Linked List In-Place ($O(N)$ Time, $O(1)$ Heap Allocations)
-
-Suppose you must flatten a binary tree into a sorted Doubly Linked List (DLL) without allocating any new list nodes, repurposing each tree node's `Left` pointer as `Prev` and `Right` pointer as `Next`[^skiena-adm].
-There are two equivalent ways to think about this in-place transformation:
-1. **Divide-and-Conquer Subtree List Fusion**: Recursively convert `root.Left` into a DLL and `root.Right` into a DLL; then concatenate the tail of the left list to `root` (`leftTail.Right = root; root.Left = leftTail`) and concatenate `root` to the head of the right list (`root.Right = rightHead; rightHead.Left = root`).
-2. **In-Order Pointer Stitching (`head` and `prev` tracking)**: Walk the tree in **Inorder (`Left -> Root -> Right`)** while maintaining a mutable reference to the previously visited node `TreeNode? prev` and the first visited node `TreeNode? head`. When visiting `curr`, if `prev is null` then `curr` is the leftmost minimum node (`head = curr`); otherwise stitch `prev.Right = curr` and `curr.Left = prev`. Advance `prev = curr` and recurse into `curr.Right`!
-
-```csharp
-public static TreeNode? ConvertToDoublyLinkedListInPlace(TreeNode? root)
-{
-    TreeNode? head = null;
-    TreeNode? prev = null;
-
-    void StitchInOrder(TreeNode? curr)
-    {
-        if (curr is null)
-        {
-            return;
-        }
-
-        StitchInOrder(curr.Left);
-
-        if (prev is null)
-        {
-            head = curr;
-        }
-        else
-        {
-            prev.Right = curr;
-            curr.Left = prev;
-        }
-
-        prev = curr;
-        StitchInOrder(curr.Right);
-    }
-
-    StitchInOrder(root);
-    return head;
-}
-```
-
-Notice why `StitchInOrder(curr.Right)` remains safe after mutating `curr.Left` and `prev.Right`: by the time we visit `curr`, its entire left subtree has already been processed, `prev` sits inside `curr.Left` (or is an ancestor whose left child was not `curr`), and `curr.Right` has not yet been touched!
-
-### 4. Printing the Tree Perimeter (Boundary Traversal in Counter-Clockwise Order)
-
-Given a binary tree, **Boundary Traversal** outputs the outer perimeter counter-clockwise starting from the root: first the **left boundary** top-down (`curr = curr.Left ?? curr.Right`), then all **leaf nodes** left-to-right (via DFS), and finally the **right boundary** bottom-up (pushed onto a stack as you walk `curr = curr.Right ?? curr.Left` so they pop in reverse order):
-
-```
-            1                Perimeter order: [1, 2, 4, 7, 8, 9, 6, 3]
-          /   \              * Root:           [1]
-         2     3             * Left boundary:  [2]       (4 is a leaf, handled in leaves pass)
-        / \     \            * All leaves:     [4, 7, 8, 9]
-       4   5     6           * Right boundary: [6, 3]    (bottom-up, excluding leaf 9 and root 1)
-          / \     \
-         7   8     9
-```
-
-The key invariant to avoid duplicates at the corners is **explicitly excluding leaf nodes (`n.Left is null && n.Right is null`) from the left-boundary and right-boundary loops** so corner leaves (`4` and `9`) are emitted only once during the middle leaf pass.
-
-### 5. Level-Order Traversal, Minimum Depth, and Connecting All Siblings in $O(1)$ Space
-
-In standard **Level-Order Traversal (BFS)**, you can delimit levels either by swapping two queues (`current_queue` and `next_queue`), by enqueuing a `null` end-of-level sentinel marker whenever the previous level finishes, or by reading `int levelSize = queue.Count` at the top of each outer `while` iteration.
-Because BFS explores the tree strictly by distance from the root, it finds the **Minimum Depth of a Binary Tree** as soon as it dequeues the *very first leaf node* (`node.Left is null && node.Right is null`), avoiding the $O(N)$ penalty of DFS on trees where one branch is 2 nodes deep and the other is 50,000 nodes deep.
-
-What if each node has a `Next` sibling pointer and we want to **Connect All Siblings of a Binary Tree** across the entire tree into one continuous level-order chain without allocating a `Queue<Node>`?
-We can use the already-linked `Next` pointers as our queue in **$O(1)$ extra space** by maintaining two pointers, `current` (the node whose children we are currently discovering) and `last` (the tail of the linked level-order chain):
-
-```csharp
-public static void ConnectAllSiblings(SiblingTreeNode? root)
-{
-    if (root is null)
-    {
-        return;
-    }
-
-    SiblingTreeNode? current = root;
-    SiblingTreeNode last = root;
-
-    while (current is not null)
-    {
-        if (current.Left is not null)
-        {
-            last.Next = current.Left;
-            last = current.Left;
-        }
-
-        if (current.Right is not null)
-        {
-            last.Next = current.Right;
-            last = current.Right;
-        }
-
-        current = current.Next;
-    }
-}
-```
-
-Trace how `current` and `last` cooperate: initially both point to `root`. In the first iteration, `root.Left` is appended after `last` (`root.Next = root.Left; last = root.Left`), and `root.Right` is appended after that (`root.Left.Next = root.Right; last = root.Right`). Then `current` advances to `current.Next` (which is now `root.Left`!) and threads the depth-2 children onto `last`, traversing all $N$ nodes in **$O(N)$ time and $O(1)$ auxiliary memory**.
-
-### 6. Postorder Bottom-Up Pruning and Preorder Serialization
-
-Rounding out the binary tree toolkit are two structural patterns:
-- **Postorder Bottom-Up Pruning (`Delete Zero-Sum Subtrees`)**: Whenever a parent's fate depends on the computed aggregate of its children, use **Postorder (`Left -> Right -> Root`)**. To delete every subtree whose node values sum to zero, recursively compute `int leftSum = DeleteZeroSum(node.Left)` and `int rightSum = DeleteZeroSum(node.Right)`. If `leftSum == 0`, sever `node.Left = null`; if `rightSum == 0`, sever `node.Right = null`; then return `node.Val + leftSum + rightSum` (and if the root itself returns `0`, clear the entire tree).
-- **Preorder Serialization and Deserialization**: An in-order sequence alone cannot reconstruct a tree's topology. Emitting a **Preorder (`Root -> Left -> Right`)** stream that writes an explicit null sentinel (`"#"`) for every `null` child reference encodes both values and structure in $O(N)$ tokens and deserializes recursively in a single $O(N)$ pass.
+Choose among the remaining traversals based on whether information flows by level, bottom-up, or top-down:
+- **Level-Order (`BFS` with `Queue<TreeNode>`)**: Reading `int levelSize = queue.Count` at the start of each `while` loop processes the tree one depth level at a time. Because BFS explores nodes strictly by distance from the root, it finds the **Minimum Depth of a Binary Tree** the instant it dequeues the *very first leaf node*, avoiding DFS's $O(N)$ scan of deep sibling branches.
+- **Postorder Bottom-Up Aggregation (`Left -> Right -> Root`)**: Whenever a parent's calculation depends on the results of both subtrees (such as computing tree height, checking AVL balance factors, finding the Lowest Common Ancestor, or pruning zero-weight subtrees), compute `leftResult` and `rightResult` first and combine them at the parent.
+- **Preorder Serialization (`Root -> Left -> Right` with Null Sentinels)**: An in-order sequence alone cannot reconstruct a tree's shape. Emitting a Preorder stream that records an explicit sentinel (`"#"`) for every `null` child pointer captures both values and topology in $O(N)$ tokens and deserializes in a single $O(N)$ pass.
 
 ---
 
@@ -274,113 +200,63 @@ If you insert `"microservice-configuration-v1"` into a character-by-character tr
 A **Radix Tree (Compact Prefix Tree / Patricia Trie)** fixes this by **merging every chain of single-child nodes into a single edge labeled with a substring slice (`"ap"`, `"le"`, `"ly"`)**[^sedgewick-alg].
 Every internal node in a Radix Tree is guaranteed to have at least two children (or be an end-of-key marker), bounding the total number of nodes in the tree to at most $2N$ regardless of how long the strings are!
 
-**Where Radix Tries Run the Internet (IP Routing Longest-Prefix Match):**
-Every core internet router and cloud virtual network switch maintains a forwarding table of CIDR prefixes (`10.0.0.0/8`, `10.24.0.0/16`, `10.24.128.0/20`).
+**Where Radix Tries Run the Internet (IP Routing & ASP.NET Core Endpoint Routing):**
+Every core internet router, cloud virtual network switch, and **ASP.NET Core's `RouteEndpoint` matcher** maintains a forwarding table of prefix patterns (`10.0.0.0/8`, `10.24.0.0/16`, `10.24.128.0/20`, or URL route segments `/v1/tenants/{id}/policies`).
 When a packet arrives for destination IP `10.24.130.5`, it matches *all three* prefixes, and the router must forward it according to the **most specific (longest) matching prefix (`10.24.128.0/20`)** in nanoseconds.
-Storing CIDR prefixes as bit strings in a binary **Radix / Multibit Trie** lets the router walk the bits of the destination IP and track the last non-empty rule encountered along the path, resolving **Longest-Prefix Match (LPM)** in a single bounded pass!
-
-### Core Trie Algorithms: Counting Words, Enumerating All Words, and Lexicographical Trie Sort
-
-Because the children of each trie node are indexed in alphabetical order (`'a'` at index `0` through `'z'` at index `25`), **a Preorder DFS traversal of a Trie visits every stored word in strict lexicographical (alphabetical) order automatically**!
-That structural property makes three classic Trie operations clean and unified:
-
-1. **Total Number of Words in a Trie (`CountWords`)**: Starting at `_root`, traverse all non-null child branches recursively and increment the count by `1` at every node where `node.IsEndOfWord == true`.
-2. **Find All Words in a Trie in Alphabetical Order (`GetAllWordsSorted`)**: Maintain a character buffer (or `StringBuilder`) indexed by recursion `level`: at depth `level`, write the edge character `ch` into `buffer[level]`, emit `new string(buffer, 0, level + 1)` whenever `child.IsEndOfWord` is true, and recurse to `level + 1`.
-3. **Sort an Array of Strings Using a Trie (`SortArrayWithTrie`)**: Insert all strings from the unsorted input array into a fresh Trie in $O(\sum L_i)$ total character steps, and then run `GetAllWordsSorted()` to read them out in alphabetical order without a single string-to-string `CompareTo` call! (If duplicate strings in the input array must be preserved, store an integer `WordCount` instead of a boolean `IsEndOfWord` at each terminal node.)
+Storing prefixes in a **Trie / Radix Tree** lets the matcher walk `ReadOnlySpan<char>` (or IP bits) from the root, tracking the last terminal rule encountered along the path and resolving **Longest-Prefix Match (LPM)** in a single $O(L)$ pass with zero string allocations:
 
 ```csharp
-public sealed class AlphabetTrie
+public sealed class PrefixTrie
 {
-    private sealed class Node
+    private sealed class TrieNode
     {
-        public Node?[] Children { get; } = new Node?[26];
-        public int WordCount { get; set; }
-        public bool IsEndOfWord => WordCount > 0;
+        public SortedDictionary<char, TrieNode> Children { get; } = new SortedDictionary<char, TrieNode>();
+        public bool IsEndOfWord { get; set; }
     }
 
-    private readonly Node _root = new Node();
+    private readonly TrieNode _root = new TrieNode();
 
-    public void Insert(string word)
+    public void Insert(ReadOnlySpan<char> word)
     {
-        Node curr = _root;
+        TrieNode curr = _root;
         foreach (char ch in word)
         {
-            int idx = ch - 'a';
-            curr.Children[idx] ??= new Node();
-            curr = curr.Children[idx]!;
+            if (!curr.Children.TryGetValue(ch, out TrieNode? next))
+            {
+                next = new TrieNode();
+                curr.Children[ch] = next;
+            }
+
+            curr = next;
         }
 
-        curr.WordCount++;
+        curr.IsEndOfWord = true;
     }
 
-    public int CountUniqueWords() => CountUniqueWords(_root);
-
-    private static int CountUniqueWords(Node? node)
+    public string? LongestPrefixMatch(string query)
     {
-        if (node is null)
-        {
-            return 0;
-        }
+        TrieNode? curr = _root;
+        int longestLength = -1;
 
-        int count = node.IsEndOfWord ? 1 : 0;
-        for (int i = 0; i < 26; i++)
+        for (int i = 0; i < query.Length; i++)
         {
-            if (node.Children[i] is not null)
+            if (!curr.Children.TryGetValue(query[i], out curr))
             {
-                count += CountUniqueWords(node.Children[i]);
+                break;
+            }
+
+            if (curr.IsEndOfWord)
+            {
+                longestLength = i + 1;
             }
         }
 
-        return count;
-    }
-
-    public IReadOnlyList<string> GetAllWordsAlphabetical(bool includeDuplicates = false)
-    {
-        List<string> result = new List<string>();
-        char[] buffer = new char[128];
-        CollectWords(_root, buffer, level: 0, includeDuplicates, result);
-        return result;
-    }
-
-    private static void CollectWords(Node? node, char[] buffer, int level, bool includeDuplicates, List<string> result)
-    {
-        if (node is null)
-        {
-            return;
-        }
-
-        if (node.IsEndOfWord)
-        {
-            string word = new string(buffer, 0, level);
-            int copies = includeDuplicates ? node.WordCount : 1;
-            for (int c = 0; c < copies; c++)
-            {
-                result.Add(word);
-            }
-        }
-
-        for (int i = 0; i < 26; i++)
-        {
-            if (node.Children[i] is not null)
-            {
-                buffer[level] = (char)('a' + i);
-                CollectWords(node.Children[i], buffer, level + 1, includeDuplicates, result);
-            }
-        }
-    }
-
-    public static IReadOnlyList<string> SortArrayWithTrie(ReadOnlySpan<string> unsortedWords)
-    {
-        AlphabetTrie trie = new AlphabetTrie();
-        foreach (string word in unsortedWords)
-        {
-            trie.Insert(word);
-        }
-
-        return trie.GetAllWordsAlphabetical(includeDuplicates: true);
+        return longestLength >= 0 ? query.Substring(0, longestLength) : null;
     }
 }
 ```
+
+*(Note for C# engineers: Because `Children` is a `SortedDictionary<char, TrieNode>`, a Preorder DFS from any prefix node automatically yields all matching completions in strict alphabetical order. In .NET 9+, when building a Radix Tree whose edges are multi-character substring slices, use `Dictionary<string, RadixNode>.GetAlternateLookup<ReadOnlySpan<char>>()` so traversing `query.AsSpan(offset, len)` never allocates temporary `Substring` objects on the GC heap!)*
 
 ---
 
@@ -444,9 +320,9 @@ In **Atlas**, all three tree families solve concrete subsystem bottlenecks:
 
 ## Before you move on
 
-Trees organize keys hierarchically to accelerate search, ordering, and spatial partitioning.
-In memory, **AVL Trees** maintain strict height balance (`BF in {-1, 0, +1}`) via single and double rotations (`LL, RR, LR, RL`) for optimal lookup speed, while **Red-Black Trees** enforce color and black-height invariants (`H <= 2 log_2(N+1)`) to cap insert/delete rotations at $O(1)$.
-Algorithmic problems over binary trees map cleanly onto **Preorder** (top-down bounds, serialization), **Inorder** (sorted BST sequences, validation, successor), **Postorder** (bottom-up subtree aggregation and pruning), and **BFS Level-Order** (minimum depth, level width).
+Trees and skip lists organize keys hierarchically to accelerate search, ordering, and spatial partitioning.
+In memory, **AVL Trees** maintain strict height balance (`BF in {-1, 0, +1}`) via single and double rotations (`LL, RR, LR, RL`), **Red-Black Trees** (`.NET SortedDictionary<K,V>`) cap insert/delete rotations at $O(1)$, **flat sorted arrays** (`.NET SortedList<K,V>`) maximize CPU cache locality for read-heavy datasets, and **Skip Lists** provide $O(\log N)$ probabilistic multi-level search with rotation-free concurrent `CAS` updates (`MemTable`, Redis `ZSET`).
+Algorithmic operations over binary trees map onto **Preorder** (top-down bounds, serialization), **Inorder** (sorted BST sequences, iterative `Stack<T>` traversal, validation, successor), **Postorder** (bottom-up aggregation), and **BFS Level-Order** (minimum depth).
 For string keys, **Prefix Tries** and path-compressed **Radix Trees** deliver $O(L)$ prefix searches, lexicographical autocomplete, and **Longest-Prefix Match (LPM)** routing.
 For 2D geospatial coordinates, **Quad-Trees** recursively subdivide crowded quadrants into `NW, NE, SW, SE` leaves, **Geohashes** interleave coordinate bits to turn 2D cells into 1D prefix strings, and **R-Trees** balance minimum bounding rectangles on disk.
 
@@ -461,3 +337,4 @@ If that prime-meridian / cell-boundary edge case is not crystal clear, review **
 [^skiena-adm]: **Tier 2: Steven S. Skiena, *The Algorithm Design Manual* (Springer, 3rd ed., 2020), Chapters 3 & 12**: Binary search trees, balanced tree invariants, DFS/BFS traversals, tries, and kd-trees / quadtrees.
 [^sedgewick-alg]: **Tier 2: Robert Sedgewick and Kevin Wayne, *Algorithms* (Addison-Wesley, 4th ed., 2011), Chapters 3 & 5**: AVL and Red-Black BST derivations, rotation invariants, and R-way / Patricia tries.
 [^samet-spatial]: **Tier 2: Hanan Samet, *Foundations of Multidimensional and Metric Data Structures* (Morgan Kaufmann, 2006)**: Comprehensive reference on Point and Region Quad-Trees, R-Trees, and space-filling curves (Z-order / Geohash and Hilbert curves).
+[^pugh-skiplist]: **Tier 1: William Pugh, "Skip Lists: A Probabilistic Alternative to Balanced Trees" (*Communications of the ACM*, Vol. 33, No. 6, 1990, pp. 668–676)**: Original derivation of probabilistic multi-level linked lists achieving $O(\log N)$ expected search and update time without tree rotations.

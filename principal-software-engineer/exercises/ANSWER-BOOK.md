@@ -3130,9 +3130,9 @@ file static class CapacityMath
 ### Part A: Worked Questionnaire Answers
 
 1. **BST degeneration and AVL vs Red-Black Trees.** Inserting sorted keys (`1, 2, 3...`) into an unbalanced BST chains every node as a right child, creating a linked list of height $H = N - 1$ ($O(N)$ lookup). **AVL Trees** enforce $|\text{Height}(L) - \text{Height}(R)| \le 1$ via 4 rotations (`LL, RR, LR, RL`), giving stricter height ($< 1.44 \log_2 N$) and faster lookups at the cost of up to $O(\log N)$ rotations on delete. **Red-Black Trees** enforce 1-bit color rules (no two consecutive red nodes, equal black height on all paths), bounding height to $\le 2 \log_2(N+1)$ while capping insert/delete rotations at $\le 2$ / $\le 3$ ($O(1)$).
-2. **Tree traversals, BST validation, Inorder Successor, and $N$-th Highest.** **Preorder (`Root-L-R`)**, **Inorder (`L-Root-R`)**, and **Postorder (`L-R-Root`)** use $O(H)$ stack space (iteratively via an explicit `Stack<Node>` pushing left chains); **Level-Order (`BFS`)** uses a FIFO queue in $O(W)$ space. Validate a BST in $O(N)$ by passing `(minAllowed, maxAllowed)` bounds down Preorder (or verifying strictly increasing order during Inorder). Find the **Inorder Successor** of `key` in $O(H)$ time by walking from the root: whenever `key < curr.Key`, record `successor = curr.Key` and move left; otherwise move right. Find the **$N$-th Highest Element** via **Reverse Inorder (`Right -> Visit -> Left`)**, stopping at the $N$-th visited node.
-3. **Binary Tree to Doubly Linked List in-place, Boundary Perimeter, and $O(1)$-space Sibling Linking.** Convert a binary tree to a DLL in-place in $O(N)$ time and $O(1)$ extra heap space by traversing Inorder while maintaining `head` and `prev` references and stitching `prev.Right = curr; curr.Left = prev`. Print the **Tree Perimeter** counter-clockwise by emitting the root, walking the left boundary top-down (excluding leaves), collecting all leaf nodes left-to-right via DFS, and walking the right boundary bottom-up via a reversal stack (excluding leaves). Connect all level-order `Next` sibling pointers in $O(1)$ space by initializing `current = last = root` and appending `current.Left` and `current.Right` onto `last.Next` while advancing `current = current.Next`.
-4. **Standard Trie vs Radix (Patricia) Tree, LPM, and Trie Sorting.** A **Standard Trie** allocates one node per character edge; a **Radix Tree** compresses chains of single-child nodes into substring-labeled edges (bounding total nodes to $\le 2N$). Both walk character by character along the query string of length $L$ in **$O(L)$ time** independent of $N$, resolve **Longest-Prefix Match (`LPM`)** by recording the last `IsEndOfWord` node seen along the path, count words by summing `IsEndOfWord` flags via DFS, and **sort an array of strings** by inserting all strings into a Trie and running a Preorder traversal across ordered child edges.
+2. **Skip Lists vs `.NET SortedDictionary` and `SortedList`.** A **Skip List** builds a multi-level sorted linked list where each node is promoted to higher express levels with probability $p = 1/2$, achieving $O(\log N)$ expected search/insert/delete. Because insertions only update local `Next` pointers via atomic `Interlocked.CompareExchange` (`CAS`) without ancestor rotations, Skip Lists support lock-free concurrent writes (`RocksDB MemTable`, `Redis ZSET`). In .NET, `SortedDictionary<K,V>` is a Red-Black Tree ($O(\log N)$ random mutations, 1 heap `Node` per entry), whereas **`SortedList<K,V>`** uses two contiguous sorted arrays (`TKey[]`, `TValue[]`), giving $O(\log N)$ binary search with far better CPU cache locality and minimal GC overhead (at the cost of $O(N)$ `Array.Copy` shifts on random inserts).
+3. **Tree traversals, BST validation, and Inorder Successor.** **Preorder (`Root-L-R`)**, **Inorder (`L-Root-R`)**, and **Postorder (`L-R-Root`)** use $O(H)$ stack space (iteratively via an explicit `Stack<Node>` to avoid `.NET` 1 MB thread `StackOverflowException` on deep trees); **Level-Order (`BFS`)** uses a FIFO queue in $O(W)$ space. Validate a BST in $O(N)$ by passing `(minAllowed, maxAllowed)` bounds down Preorder. Find the **Inorder Successor** of `key` in $O(H)$ time by walking from the root: whenever `key < curr.Key`, record `successor = curr.Key` and move left; otherwise move right.
+4. **Standard Trie vs Radix (Patricia) Tree and `.NET` Span Lookups.** A **Standard Trie** allocates one node per character edge; a **Radix Tree** compresses chains of single-child nodes into substring-labeled edges (bounding total nodes to $\le 2N$). Both walk along the query string of length $L$ in **$O(L)$ time** independent of $N$ and resolve **Longest-Prefix Match (`LPM`)** by recording the last terminal node seen along the path. Using `.NET 9+` `GetAlternateLookup<ReadOnlySpan<char>>()` allows Radix edge lookups on `query.AsSpan(offset, len)` with zero `Substring` heap allocations.
 5. **Why 1D B+Trees fail on 2D boxes and how Quad-Trees solve it.** In a composite B+Tree on `(Latitude, Longitude)`, once `Latitude` is queried with a `BETWEEN` range, `Longitude` is unsorted across the slice, forcing a global latitude band scan. A **Point Quad-Tree** recursively subdivides 2D rectangles into `NW, NE, SW, SE` quadrants when leaf capacity $C$ is exceeded, pruning any quadrant whose bounding box does not intersect `queryBox` in $O(1)$.
 6. **Geohashes and the 9-cell neighbor rule.** A Geohash interleaves bisected longitude and latitude bits into a Base-32 string so shared prefixes correspond to nested Quad-Tree cells, turning 2D searches into 1D prefix queries. Because two points 10 meters apart across a quadrant boundary (like the Prime Meridian) have different prefixes, a proximity search must query the **target cell plus its 8 surrounding neighbor cells (9 cells total)**.
 
@@ -3192,50 +3192,28 @@ public sealed class Chapter19
     }
 
     [TestMethod]
-    public void Binary_tree_to_doubly_linked_list_and_boundary_perimeter_and_sibling_links_preserve_order()
+    public void Skip_list_maintains_sorted_order_and_multi_level_search_and_iterative_inorder_traversal_succeeds()
     {
-        // Build BST:
-        //       4
-        //     /   \
-        //    2     6
-        //   / \   / \
-        //  1   3 5   7
-        AvlNode rootForPerimeter = new AvlNode(4)
+        AvlNode root = new AvlNode(4)
         {
             Left = new AvlNode(2) { Left = new AvlNode(1), Right = new AvlNode(3) },
             Right = new AvlNode(6) { Left = new AvlNode(5), Right = new AvlNode(7) }
         };
 
-        IReadOnlyList<int> iterativeInOrder = BinaryTreeAlgorithms.TraverseInOrderIterative(rootForPerimeter);
+        IReadOnlyList<int> iterativeInOrder = BinaryTreeAlgorithms.TraverseInOrderIterative(root);
         CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }, iterativeInOrder.ToArray());
 
-        IReadOnlyList<int> perimeter = BinaryTreeAlgorithms.GetTreeBoundaryPerimeter(rootForPerimeter);
-        CollectionAssert.AreEqual(new[] { 4, 2, 1, 3, 5, 7, 6 }, perimeter.ToArray());
+        SkipList skipList = new SkipList(maxLevel: 4);
+        skipList.Insert(30, level: 2);
+        skipList.Insert(10, level: 1);
+        skipList.Insert(50, level: 3);
+        skipList.Insert(20, level: 0);
+        skipList.Insert(40, level: 1);
 
-        AvlNode? dllHead = BinaryTreeAlgorithms.ConvertBinaryTreeToDoublyLinkedList(rootForPerimeter);
-        List<int> forward = new List<int>();
-        AvlNode? curr = dllHead;
-        AvlNode? tail = null;
-        while (curr is not null)
-        {
-            forward.Add(curr.Key);
-            tail = curr;
-            curr = curr.Right;
-        }
-
-        CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }, forward);
-        Assert.IsNotNull(tail);
-        Assert.AreEqual(6, tail.Left?.Key);
-
-        PrefixTrie sortTrie = new PrefixTrie();
-        sortTrie.Insert("delta");
-        sortTrie.Insert("alpha");
-        sortTrie.Insert("charlie");
-        sortTrie.Insert("bravo");
-        Assert.AreEqual(4, sortTrie.CountWords());
-        CollectionAssert.AreEqual(
-            new[] { "alpha", "bravo", "charlie", "delta" },
-            PrefixTrie.SortArrayWithTrie(["delta", "alpha", "charlie", "bravo"]).ToArray());
+        Assert.IsTrue(skipList.Contains(20));
+        Assert.IsTrue(skipList.Contains(50));
+        Assert.IsFalse(skipList.Contains(25));
+        CollectionAssert.AreEqual(new[] { 10, 20, 30, 40, 50 }, skipList.GetLevelZeroSorted().ToArray());
     }
 }
 
@@ -3463,33 +3441,6 @@ file sealed class PrefixTrie
         return longest;
     }
 
-    public int CountWords()
-    {
-        return CountWords(_root);
-    }
-
-    public static IReadOnlyList<string> SortArrayWithTrie(ReadOnlySpan<string> words)
-    {
-        PrefixTrie trie = new PrefixTrie();
-        foreach (string w in words)
-        {
-            trie.Insert(w);
-        }
-
-        return trie.GetWordsWithPrefix(string.Empty);
-    }
-
-    private static int CountWords(TrieNode node)
-    {
-        int count = node.IsEndOfWord ? 1 : 0;
-        foreach (TrieNode child in node.Children.Values)
-        {
-            count += CountWords(child);
-        }
-
-        return count;
-    }
-
     private static void CollectWords(TrieNode node, string currentPrefix, List<string> output)
     {
         if (node.IsEndOfWord)
@@ -3527,102 +3478,81 @@ file static class BinaryTreeAlgorithms
 
         return result;
     }
+}
 
-    public static AvlNode? ConvertBinaryTreeToDoublyLinkedList(AvlNode? root)
+file sealed class SkipList
+{
+    private sealed class Node
     {
-        AvlNode? head = null;
-        AvlNode? prev = null;
+        public int Key { get; }
+        public Node?[] Next { get; }
 
-        void StitchInOrder(AvlNode? node)
+        public Node(int key, int maxLevel)
         {
-            if (node is null)
-            {
-                return;
-            }
-
-            StitchInOrder(node.Left);
-            if (prev is null)
-            {
-                head = node;
-            }
-            else
-            {
-                prev.Right = node;
-                node.Left = prev;
-            }
-
-            prev = node;
-            StitchInOrder(node.Right);
+            Key = key;
+            Next = new Node?[maxLevel + 1];
         }
-
-        StitchInOrder(root);
-        return head;
     }
 
-    public static IReadOnlyList<int> GetTreeBoundaryPerimeter(AvlNode? root)
+    private readonly int _maxLevel;
+    private readonly Node _head;
+
+    public SkipList(int maxLevel)
     {
-        List<int> perimeter = new List<int>();
-        if (root is null)
+        _maxLevel = maxLevel;
+        _head = new Node(int.MinValue, maxLevel);
+    }
+
+    public void Insert(int key, int level)
+    {
+        int clampedLevel = Math.Clamp(level, 0, _maxLevel);
+        Node?[] update = new Node?[_maxLevel + 1];
+        Node curr = _head;
+
+        for (int lvl = _maxLevel; lvl >= 0; lvl--)
         {
-            return perimeter;
+            while (curr.Next[lvl] is not null && curr.Next[lvl]!.Key < key)
+            {
+                curr = curr.Next[lvl]!;
+            }
+
+            update[lvl] = curr;
         }
 
-        static bool IsLeaf(AvlNode n) => n.Left is null && n.Right is null;
-
-        perimeter.Add(root.Key);
-        if (IsLeaf(root))
+        Node inserted = new Node(key, clampedLevel);
+        for (int lvl = 0; lvl <= clampedLevel; lvl++)
         {
-            return perimeter;
+            inserted.Next[lvl] = update[lvl]!.Next[lvl];
+            update[lvl]!.Next[lvl] = inserted;
+        }
+    }
+
+    public bool Contains(int key)
+    {
+        Node curr = _head;
+        for (int lvl = _maxLevel; lvl >= 0; lvl--)
+        {
+            while (curr.Next[lvl] is not null && curr.Next[lvl]!.Key < key)
+            {
+                curr = curr.Next[lvl]!;
+            }
         }
 
-        AvlNode? curr = root.Left;
+        Node? candidate = curr.Next[0];
+        return candidate is not null && candidate.Key == key;
+    }
+
+    public IReadOnlyList<int> GetLevelZeroSorted()
+    {
+        List<int> result = new List<int>();
+        Node? curr = _head.Next[0];
         while (curr is not null)
         {
-            if (!IsLeaf(curr))
-            {
-                perimeter.Add(curr.Key);
-            }
-
-            curr = curr.Left ?? curr.Right;
+            result.Add(curr.Key);
+            curr = curr.Next[0];
         }
 
-        void CollectLeaves(AvlNode? n)
-        {
-            if (n is null)
-            {
-                return;
-            }
-
-            if (IsLeaf(n))
-            {
-                perimeter.Add(n.Key);
-                return;
-            }
-
-            CollectLeaves(n.Left);
-            CollectLeaves(n.Right);
-        }
-
-        CollectLeaves(root);
-
-        Stack<int> rightBoundary = new Stack<int>();
-        curr = root.Right;
-        while (curr is not null)
-        {
-            if (!IsLeaf(curr))
-            {
-                rightBoundary.Push(curr.Key);
-            }
-
-            curr = curr.Right ?? curr.Left;
-        }
-
-        while (rightBoundary.Count > 0)
-        {
-            perimeter.Add(rightBoundary.Pop());
-        }
-
-        return perimeter;
+        return result;
     }
 }
 
@@ -3729,12 +3659,12 @@ file sealed class QuadTree
 
 ### Part A: Worked Questionnaire Answers
 
-1. **Separate Chaining vs Open Addressing and Classic Hashing Drills.** **Separate Chaining** resolves collisions by linking entries that hash to the same bucket; .NET's `Dictionary<TKey, TValue>` stores those chains inside a contiguous `Entry[] _entries` struct array indexed by integer array offsets (`next`), avoiding heap allocations per node. **Open Addressing (Linear Probing)** stores all entries directly inside the flat slot array and probes `i + 1, i + 2...` on collision, maximizing L1 cache locality. The 7 classic hashing drills (`AreDisjoint`, `FindSymmetricPairs`, `a + b == c + d`, `HasZeroSumSubarray` via running prefix-sum set, `FirstNonRepeating` via two-pass frequency map, linked-list duplicate removal, and list union/intersection) reduce $O(N^2)$ or $O(N^4)$ nested scans to $O(N)$ (or $O(N^2)$) hash lookups.
+1. **Separate Chaining vs Open Addressing, .NET Dictionary Mechanics, and Prefix-Sum Subarrays.** **Separate Chaining** resolves collisions by linking entries that hash to the same bucket; .NET's `Dictionary<TKey, TValue>` stores those chains inside a contiguous `Entry[] _entries` struct array indexed by integer array offsets (`next`) with Lemire FastMod multiplication, avoiding heap allocations per node. **Open Addressing (Linear Probing)** stores all entries directly inside the flat slot array and probes `i + 1, i + 2...` on collision. In .NET: (1) implement `IEquatable<T>` (or use `readonly record struct`) on struct keys to prevent boxing; (2) use `GetAlternateLookup<ReadOnlySpan<char>>()` (.NET 9+) to probe string dictionaries without allocating substrings; (3) use `FrozenDictionary<TKey, TValue>` (.NET 8+) for static read-heavy catalogs; and (4) remember that `ConcurrentDictionary.GetOrAdd(key, factory)` executes `factory` outside the bucket lock. A contiguous subarray `arr[i..j]` sums to $K$ iff $P_j - P_{i-1} = K$, checked in $O(N)$ time with a `HashSet<long>` of prefix sums.
 2. **Tombstones and Robin Hood Hashing.** In Open Addressing, deleting a key cannot mark the slot `EMPTY` because keys inserted later in the same probe chain would become unreachable; instead, `Remove` marks the slot as a **`TOMBSTONE`**, which `TryGet` steps over and `Put` reuses. **Robin Hood Hashing** tracks each entry's Probe Sequence Length (`PSL`); during `Put`, if the incoming key has probed further from its home bucket than the current slot's occupant (`psl > slot.Psl`), they swap places, equalizing probe lengths.
 3. **Hash-Flooding DoS and SipHash.** If an attacker crafts 50,000 request keys that all collide to the same hash bucket, insertion degrades from $O(N)$ to $O(N^2)$ comparisons, freezing the CPU. Initializing the hash function with a per-process cryptographic random seed (or using keyed **SipHash-2-4**) prevents attackers from predicting collisions.
-4. **Binary Heap array indexing and $O(N)$ Floyd's `Heapify`.** At 0-based index `i`: `Parent = (i - 1) / 2`, `Left = 2i + 1`, `Right = 2i + 2`. Floyd's bottom-up `Heapify` runs `SiftDown` starting from the last internal parent `N/2 - 1` down to `0`. Because $N/2^{h+1}$ nodes sit at height $h$ and travel at most $h$ steps down, total work is $\sum_{h=0}^{\log N} \frac{N}{2^{h+1}} h \le N \sum \frac{h}{2^{h+1}} = O(N)$.
-5. **Classic Sorts (`Selection`, `Insertion`, `Bubble`, `Merge`, `QuickSort Hoare/Lomuto`) and External $K$-Way Merge Sort.** **Selection Sort** takes $\Theta(N^2)$ comparisons but at most $N - 1$ swaps; **Insertion Sort** shifts larger elements right in $O(N + I)$ time ($O(N)$ on nearly-sorted streams, making it the leaf finisher in `IntroSort`); **Bubble Sort** swaps adjacent inversions with an early-exit flag; **Merge Sort** guarantees stable $\Theta(N \log N)$ via an auxiliary merge buffer; **QuickSort** partitions in place in $O(N \log N)$ average time (where **Hoare's two-pointer partition** stops on equal keys and performs $3\times$ fewer swaps than **Lomuto's single-direction partition**, protected by median-of-three pivot selection). **External $K$-Way Merge Sort** sorts `4 GB` chunks into $K = 2{,}500$ run files on disk and merges them via a **Min-Heap of size $K$**.
-6. **Graph algorithms and Path Counting.** **3-Color DFS** (`White = Unvisited`, `Gray = Visiting on recursion stack`, `Black = Explored`) detects a directed cycle iff an edge points to a `Gray` vertex. **DFS Backtracking (`CountPaths`)** counts all simple paths from `source` to `destination` by marking `onPath[u] = true` before recursing and resetting `onPath[u] = false` on return. **Kahn's Algorithm** tracks `InDegree[]` and processes `InDegree == 0` vertices via a BFS queue, detecting a cycle if `order.Count < V`. Use **BFS** for unweighted shortest paths, **Dijkstra / A\*** for non-negative weighted shortest paths, **Bellman-Ford** for negative edge weights, and **Union-Find** for dynamic connected components and Kruskal's MST.
+4. **Circular Ring Buffers, Binary/4-ary Heap indexing, and $O(N)$ Floyd's `Heapify`.** A **Circular Ring Buffer** (`.NET Queue<T>` and `BoundedChannel<T>`) stores items in a flat `T[]` array with `_head` and `_tail` indices advancing via `(idx + 1) & (capacity - 1)` (when capacity is a power of two) for $O(1)$ zero-allocation FIFO operations. In a Binary Heap at 0-based index `i`: `Parent = (i - 1) / 2`, `Left = 2i + 1`, `Right = 2i + 2` (or `4i + 1..4` in `.NET PriorityQueue<TElement, TPriority>`'s 4-ary heap). Floyd's bottom-up `Heapify` runs `SiftDown` from `N/2 - 1` down to `0` in $\sum \frac{N}{2^{h+1}} h = O(N)$ time.
+5. **Classic Sorts (`Selection`, `Bubble`, `Insertion`, `Merge`, `QuickSort`) and External $K$-Way Merge Sort.** **Selection Sort** takes $\Theta(N^2)$ comparisons and $\le N - 1$ swaps; **Bubble Sort** swaps adjacent inversions with an early-exit `swapped` flag ($O(N)$ on sorted input); **Insertion Sort** shifts larger elements right in $O(N + I)$ time (used for partitions $\le 16$ inside `.NET Span<T>.Sort()`'s **IntroSort** alongside QuickSort and HeapSort); **Merge Sort** guarantees stable $\Theta(N \log N)$ via an auxiliary merge buffer (`Enumerable.OrderBy`); **QuickSort** partitions in place in $O(N \log N)$ average time. **External $K$-Way Merge Sort** sorts `4 GB` chunks into $K = 2{,}500$ run files on disk and merges them via a **Min-Heap of size $K$**.
+6. **Graph Cycle Detection, Topological Sort, Shortest Paths, and Union-Find.** **3-Color DFS** (`White = Unvisited`, `Gray = Visiting on recursion stack`, `Black = Explored`) detects a directed cycle iff an edge points to a `Gray` vertex. **Kahn's Algorithm** tracks `InDegree[]` and processes `InDegree == 0` vertices via a BFS queue, detecting a cycle if `order.Count < V`. Use **BFS** for unweighted shortest paths, **Dijkstra** (using lazy deletion `if (d > dist[u]) continue;` with `.NET PriorityQueue`) / **A\*** for non-negative weighted shortest paths, **Bellman-Ford** for negative edge weights, and **Union-Find** for dynamic connected components and Kruskal's MST.
 
 ### Part B: Worked C# Solution (`Chapter20.cs`)
 
@@ -3815,13 +3745,10 @@ public sealed class Chapter20
         Assert.IsTrue(dsu.Union(1, 2));
         Assert.IsFalse(dsu.Union(0, 2));
         Assert.AreEqual(3, dsu.ComponentCount);
-
-        int[][] dagAdj = [[1, 2], [2, 3], [3], []];
-        Assert.AreEqual(3, GraphAlgorithms.CountPathsInDag(dagAdj, source: 0, destination: 3));
     }
 
     [TestMethod]
-    public void Classic_sorting_algorithms_and_hash_table_drills_produce_exact_results()
+    public void Classic_sorting_algorithms_and_ring_buffer_and_prefix_sum_drills_produce_exact_results()
     {
         int[] expected = [2, 5, 9, 12, 23, 34, 41, 78];
 
@@ -3842,17 +3769,22 @@ public sealed class Chapter20
         CollectionAssert.AreEqual(expected, a4);
 
         int[] a5 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.QuickSortHoare(a5);
+        SortingAlgorithms.QuickSort(a5);
         CollectionAssert.AreEqual(expected, a5);
 
-        int[] a6 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.QuickSortLomuto(a6);
-        CollectionAssert.AreEqual(expected, a6);
+        Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([4, 2, -3, 1, 6], targetSum: 0));
+        Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([1, 4, 20, 3, 10, 5], targetSum: 33));
+        Assert.IsFalse(PrefixSumSubarray.HasSubarrayWithSum([1, 2, 4], targetSum: 10));
 
-        Assert.IsTrue(HashSetDrills.AreDisjoint([1, 2, 3], [4, 5, 6]));
-        Assert.IsFalse(HashSetDrills.AreDisjoint([1, 2, 3], [3, 4, 5]));
-        Assert.IsTrue(HashSetDrills.HasZeroSumSubarray([4, 2, -3, 1, 6]));
-        Assert.AreEqual(9, HashSetDrills.FirstNonRepeating([4, 5, 9, 4, 5, 7]));
+        CircularRingBuffer<int> ring = new CircularRingBuffer<int>(capacityPowerOfTwo: 4);
+        Assert.IsTrue(ring.TryEnqueue(10));
+        Assert.IsTrue(ring.TryEnqueue(20));
+        Assert.IsTrue(ring.TryEnqueue(30));
+        Assert.IsTrue(ring.TryDequeue(out int first) && first == 10);
+        Assert.IsTrue(ring.TryEnqueue(40));
+        Assert.IsTrue(ring.TryEnqueue(50));
+        Assert.IsFalse(ring.TryEnqueue(60));
+        Assert.IsTrue(ring.TryDequeue(out int second) && second == 20);
     }
 }
 
@@ -4083,34 +4015,6 @@ file static class GraphAlgorithms
 
         return dist;
     }
-
-    public static int CountPathsInDag(int[][] adj, int source, int destination)
-    {
-        bool[] onPath = new bool[adj.Length];
-
-        int Dfs(int curr)
-        {
-            if (curr == destination)
-            {
-                return 1;
-            }
-
-            onPath[curr] = true;
-            int total = 0;
-            foreach (int next in adj[curr])
-            {
-                if (!onPath[next])
-                {
-                    total += Dfs(next);
-                }
-            }
-
-            onPath[curr] = false;
-            return total;
-        }
-
-        return Dfs(source);
-    }
 }
 
 file static class SortingAlgorithms
@@ -4219,137 +4123,116 @@ file static class SortingAlgorithms
         }
     }
 
-    public static void QuickSortHoare(Span<int> a)
+    public static void QuickSort(Span<int> a)
     {
         if (a.Length > 1)
         {
-            QuickSortHoareRecursive(a, 0, a.Length - 1);
+            QuickSortRecursive(a, 0, a.Length - 1);
         }
     }
 
-    private static void QuickSortHoareRecursive(Span<int> a, int l, int r)
+    private static void QuickSortRecursive(Span<int> a, int left, int right)
     {
-        if (r <= l)
+        if (left >= right)
         {
             return;
         }
 
-        int i = l - 1;
-        int j = r;
-        int v = a[r];
-        while (true)
+        int pivot = a[left + ((right - left) / 2)];
+        int i = left;
+        int j = right;
+        while (i <= j)
         {
-            while (a[++i] < v)
+            while (a[i] < pivot)
             {
+                i++;
             }
 
-            while (v < a[--j])
+            while (a[j] > pivot)
             {
-                if (j == l)
-                {
-                    break;
-                }
+                j--;
             }
 
-            if (i >= j)
+            if (i <= j)
             {
-                break;
-            }
-
-            (a[i], a[j]) = (a[j], a[i]);
-        }
-
-        (a[i], a[r]) = (a[r], a[i]);
-        QuickSortHoareRecursive(a, l, i - 1);
-        QuickSortHoareRecursive(a, i + 1, r);
-    }
-
-    public static void QuickSortLomuto(Span<int> a)
-    {
-        if (a.Length > 1)
-        {
-            QuickSortLomutoRecursive(a, 0, a.Length - 1);
-        }
-    }
-
-    private static void QuickSortLomutoRecursive(Span<int> a, int l, int r)
-    {
-        if (r <= l)
-        {
-            return;
-        }
-
-        int pivot = a[r];
-        int storeIdx = l;
-        for (int j = l; j < r; j++)
-        {
-            if (a[j] < pivot)
-            {
-                (a[storeIdx], a[j]) = (a[j], a[storeIdx]);
-                storeIdx++;
+                (a[i], a[j]) = (a[j], a[i]);
+                i++;
+                j--;
             }
         }
 
-        (a[storeIdx], a[r]) = (a[r], a[storeIdx]);
-        QuickSortLomutoRecursive(a, l, storeIdx - 1);
-        QuickSortLomutoRecursive(a, storeIdx + 1, r);
+        if (left < j)
+        {
+            QuickSortRecursive(a, left, j);
+        }
+
+        if (i < right)
+        {
+            QuickSortRecursive(a, i, right);
+        }
     }
 }
 
-file static class HashSetDrills
+file static class PrefixSumSubarray
 {
-    public static bool AreDisjoint(ReadOnlySpan<int> a, ReadOnlySpan<int> b)
-    {
-        HashSet<int> set = new HashSet<int>();
-        foreach (int x in a)
-        {
-            set.Add(x);
-        }
-
-        foreach (int y in b)
-        {
-            if (set.Contains(y))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    public static bool HasZeroSumSubarray(ReadOnlySpan<int> arr)
+    public static bool HasSubarrayWithSum(ReadOnlySpan<int> arr, long targetSum = 0)
     {
         HashSet<long> seenPrefixes = new HashSet<long> { 0L };
-        long sum = 0;
+        long runningSum = 0;
         foreach (int x in arr)
         {
-            sum += x;
-            if (x == 0 || !seenPrefixes.Add(sum))
+            runningSum += x;
+            if (seenPrefixes.Contains(runningSum - targetSum))
             {
                 return true;
             }
+
+            seenPrefixes.Add(runningSum);
         }
 
         return false;
     }
+}
 
-    public static int? FirstNonRepeating(ReadOnlySpan<int> arr)
+file sealed class CircularRingBuffer<T>
+{
+    private readonly T[] _buffer;
+    private readonly int _mask;
+    private int _head;
+    private int _tail;
+    private int _count;
+
+    public CircularRingBuffer(int capacityPowerOfTwo)
     {
-        Dictionary<int, int> counts = new Dictionary<int, int>();
-        foreach (int x in arr)
+        _buffer = new T[capacityPowerOfTwo];
+        _mask = capacityPowerOfTwo - 1;
+    }
+
+    public bool TryEnqueue(T item)
+    {
+        if (_count == _buffer.Length)
         {
-            counts[x] = counts.GetValueOrDefault(x) + 1;
+            return false;
         }
 
-        foreach (int x in arr)
+        _buffer[_tail] = item;
+        _tail = (_tail + 1) & _mask;
+        _count++;
+        return true;
+    }
+
+    public bool TryDequeue(out T? item)
+    {
+        if (_count == 0)
         {
-            if (counts[x] == 1)
-            {
-                return x;
-            }
+            item = default;
+            return false;
         }
 
-        return null;
+        item = _buffer[_head];
+        _head = (_head + 1) & _mask;
+        _count--;
+        return true;
     }
 }
 

@@ -80,8 +80,8 @@ Halve the numbers if you only read the chapters.
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
 | [18](./18-capacity-planning-and-asymptotic-analysis.md) | Capacity planning and asymptotic analysis | Big-O vs hardware constants, latency hierarchy (L1 to cross-continent), Little's Law, RPS/thread sizing, and multi-year storage math | 2.25 h |
-| [19](./19-trees-tries-and-spatial-indexing.md) | Trees, tries, and spatial indexing | BST, AVL rotations, Red-Black invariants, tree perimeter/DLL/siblings, Prefix/Radix tries, and Quad-Trees/Geohashes/R-Trees | 2.75 h |
-| [20](./20-hash-tables-heaps-and-graphs.md) | Hash tables, heaps, and graphs | Chaining vs open addressing, Robin Hood/SipHash, binary heaps, classic & external merge sorts, BFS/DFS, Dijkstra, and topological sort | 3.0 h |
+| [19](./19-trees-tries-and-spatial-indexing.md) | Trees, tries, and spatial indexing | BST, AVL rotations, Red-Black invariants, Skip Lists, `.NET SortedList` vs `SortedDictionary`, Prefix/Radix tries, and Quad-Trees/Geohashes/R-Trees | 2.75 h |
+| [20](./20-hash-tables-heaps-and-graphs.md) | Hash tables, heaps, and graphs | `.NET Dictionary/FrozenDictionary`, Robin Hood/SipHash, Circular Ring Buffers, binary/4-ary heaps, classic & external merge sorts, BFS/DFS, Dijkstra, and topological sort | 3.0 h |
 | [21](./21-dynamic-programming-greedy-and-coding-patterns.md) | Dynamic programming, greedy algorithms, and coding patterns | Memoization vs tabulation, greedy choice proofs (including Prim's/Kruskal's MST), and the 20 essential coding patterns | 3.0 h |
 
 **Part V subtotal: 11.0 hours.**

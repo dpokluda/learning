@@ -30,9 +30,10 @@ Two nuances of asymptotic analysis frequently separate textbook answers from pro
 ### 1. Worst-Case vs Average-Case vs Amortized Complexity
 
 Suppose a `List<T>` (dynamic array) in C# is full at capacity $N$, and you call `.Add(item)`.
-That single `.Add` call must allocate a new array of size $2N$ and copy all $N$ existing elements, taking **$O(N)$ worst-case time**.
+That single `.Add` call must allocate a new `T[]` array of size $2N$ and copy all $N$ existing elements (`Array.Copy`), taking **$O(N)$ worst-case time**.
 Yet we say appending to a `List<T>` is **$O(1)$ amortized time**: why?
 Because after doubling from $N$ to $2N$, the next $N$ consecutive `.Add` calls execute in $O(1)$ array-slot assignments without resizing; spreading the $N$ copy operations across the $N$ cheap insertions yields a constant average cost of $\le 2$ operations per insert[^skiena-adm].
+In .NET, if you know the approximate upper bound $N$ ahead of time, calling `new List<T>(capacity: N)` or `list.EnsureCapacity(N)` eliminates all intermediate array allocations and GC promotions (and `CollectionsMarshal.AsSpan(list)` exposes the underlying `Span<T>` for zero-overhead iteration).
 In production systems, **amortized $O(1)$ is great for batch throughput (`p50`), whereas worst-case spikes govern tail latency (`p99.9`)**!
 For example, LSM-Tree writes (Module 06) are amortized sequential operations, but if background SSTable compaction falls behind and stalls incoming writes, the `p99.9` write latency spikes for seconds.
 
@@ -41,9 +42,9 @@ For example, LSM-Tree writes (Module 06) are amortized sequential operations, bu
 Big-O notation intentionally drops constant factors: an algorithm taking $1000 \cdot n$ nanoseconds and an algorithm taking $0.5 \cdot n$ nanoseconds are both $O(n)$.
 On modern CPUs, **the largest constant factor in software is the memory hierarchy gap (`200x` between L1 cache and main RAM)**!
 Consider searching for an integer across $n = 512$ sorted items:
-- A balanced pointer-based **Binary Search Tree (`Node` objects scattered on the GC heap)** performs $\log_2(512) = 9$ comparisons (`O(log n)`), but every pointer hop chases a random heap address that misses L1/L2 CPU cache (`9 * 100 ns = 900 ns`).
-- A contiguous **flat array scan or SIMD/B-Tree node search** pulls 64-byte CPU cache lines sequentially via the hardware prefetcher at `~0.5 ns` per element, completing in a fraction of the time despite doing more comparisons!
-That is why production storage engines and high-performance libraries pack keys into **contiguous arrays (`Span<T>`, B+Tree pages, open-addressed hash tables, array-backed binary heaps)** rather than pointer-linked node graphs.
+- A pointer-based **Binary Search Tree or `LinkedList<T>` (`Node` objects scattered on the .NET GC heap, each carrying a 16-byte object header plus reference pointers)** performs $\log_2(512) = 9$ comparisons (`O(log n)`), but every pointer hop chases a random heap address that misses L1/L2 CPU cache (`9 * 100 ns = 900 ns`).
+- A contiguous **flat array scan or SIMD/B-Tree node search** (`T[]`, `List<T>`, `Span<T>`, or `.NET`'s `SearchValues<T>`) pulls 64-byte CPU cache lines sequentially via the hardware prefetcher at `~0.5 ns` per element, completing in a fraction of the time despite doing more comparisons!
+That is why .NET's `Queue<T>`, `Stack<T>`, `PriorityQueue<TElement, TPriority>`, and `Dictionary<TKey, TValue>` all pack their elements into **contiguous `T[]` arrays** rather than pointer-linked node graphs (making `LinkedList<T>` almost never the right choice in modern C#).
 
 ---
 
@@ -123,7 +124,7 @@ Look at how Little's Law sizes connection pools, thread pools, and application f
    \text{Safe RPS per Server} \approx \frac{1}{3} \times \frac{100{,}000}{T_{\text{ms}}} \approx \frac{30{,}000}{T_{\text{ms}}}
    $$
    - If a heavy synchronous request takes $T = 200\text{ ms}$ of active work, one server safely handles $\approx \frac{30{,}000}{200} = \mathbf{150\text{ RPS}}$.
-   - For fast, non-blocking `async/await` C# endpoints where CPU time per request is $1\text{ to }3\text{ ms}$, a practical Principal rule of thumb is **~5,000 to 8,000 RPS per commodity 16-vCPU server**.
+   - For fast, non-blocking `async/await` C# endpoints where CPU time per request is $1\text{ to }3\text{ ms}$ (using `ValueTask<T>` on hot cache-hit paths to avoid allocating `Task<T>` objects on the GC heap when operations complete synchronously), a practical Principal rule of thumb is **~5,000 to 8,000 RPS per commodity 16-vCPU server**.
 
 ### Golden Shortcut 3: Multi-Year Storage and Shard Count Sizing
 

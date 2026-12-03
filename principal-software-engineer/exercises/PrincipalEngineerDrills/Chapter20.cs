@@ -74,13 +74,10 @@ public sealed class Chapter20
         Assert.IsTrue(dsu.Union(1, 2));
         Assert.IsFalse(dsu.Union(0, 2));
         Assert.AreEqual(3, dsu.ComponentCount);
-
-        int[][] dagAdj = [[1, 2], [2, 3], [3], []];
-        Assert.AreEqual(3, GraphAlgorithms.CountPathsInDag(dagAdj, source: 0, destination: 3));
     }
 
     [TestMethod]
-    public void Classic_sorting_algorithms_and_hash_table_drills_produce_exact_results()
+    public void Classic_sorting_algorithms_and_ring_buffer_and_prefix_sum_drills_produce_exact_results()
     {
         int[] expected = [2, 5, 9, 12, 23, 34, 41, 78];
 
@@ -101,17 +98,22 @@ public sealed class Chapter20
         CollectionAssert.AreEqual(expected, a4);
 
         int[] a5 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.QuickSortHoare(a5);
+        SortingAlgorithms.QuickSort(a5);
         CollectionAssert.AreEqual(expected, a5);
 
-        int[] a6 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.QuickSortLomuto(a6);
-        CollectionAssert.AreEqual(expected, a6);
+        Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([4, 2, -3, 1, 6], targetSum: 0));
+        Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([1, 4, 20, 3, 10, 5], targetSum: 33));
+        Assert.IsFalse(PrefixSumSubarray.HasSubarrayWithSum([1, 2, 4], targetSum: 10));
 
-        Assert.IsTrue(HashSetDrills.AreDisjoint([1, 2, 3], [4, 5, 6]));
-        Assert.IsFalse(HashSetDrills.AreDisjoint([1, 2, 3], [3, 4, 5]));
-        Assert.IsTrue(HashSetDrills.HasZeroSumSubarray([4, 2, -3, 1, 6]));
-        Assert.AreEqual(9, HashSetDrills.FirstNonRepeating([4, 5, 9, 4, 5, 7]));
+        CircularRingBuffer<int> ring = new CircularRingBuffer<int>(capacityPowerOfTwo: 4);
+        Assert.IsTrue(ring.TryEnqueue(10));
+        Assert.IsTrue(ring.TryEnqueue(20));
+        Assert.IsTrue(ring.TryEnqueue(30));
+        Assert.IsTrue(ring.TryDequeue(out int first) && first == 10);
+        Assert.IsTrue(ring.TryEnqueue(40));
+        Assert.IsTrue(ring.TryEnqueue(50));
+        Assert.IsFalse(ring.TryEnqueue(60)); // Full at capacity 4 after wraparound!
+        Assert.IsTrue(ring.TryDequeue(out int second) && second == 20);
     }
 }
 
@@ -342,34 +344,6 @@ file static class GraphAlgorithms
 
         return dist;
     }
-
-    public static int CountPathsInDag(int[][] adj, int source, int destination)
-    {
-        bool[] onPath = new bool[adj.Length];
-
-        int Dfs(int curr)
-        {
-            if (curr == destination)
-            {
-                return 1;
-            }
-
-            onPath[curr] = true;
-            int total = 0;
-            foreach (int next in adj[curr])
-            {
-                if (!onPath[next])
-                {
-                    total += Dfs(next);
-                }
-            }
-
-            onPath[curr] = false;
-            return total;
-        }
-
-        return Dfs(source);
-    }
 }
 
 file static class SortingAlgorithms
@@ -478,137 +452,116 @@ file static class SortingAlgorithms
         }
     }
 
-    public static void QuickSortHoare(Span<int> a)
+    public static void QuickSort(Span<int> a)
     {
         if (a.Length > 1)
         {
-            QuickSortHoareRecursive(a, 0, a.Length - 1);
+            QuickSortRecursive(a, 0, a.Length - 1);
         }
     }
 
-    private static void QuickSortHoareRecursive(Span<int> a, int l, int r)
+    private static void QuickSortRecursive(Span<int> a, int left, int right)
     {
-        if (r <= l)
+        if (left >= right)
         {
             return;
         }
 
-        int i = l - 1;
-        int j = r;
-        int v = a[r];
-        while (true)
+        int pivot = a[left + ((right - left) / 2)];
+        int i = left;
+        int j = right;
+        while (i <= j)
         {
-            while (a[++i] < v)
+            while (a[i] < pivot)
             {
+                i++;
             }
 
-            while (v < a[--j])
+            while (a[j] > pivot)
             {
-                if (j == l)
-                {
-                    break;
-                }
+                j--;
             }
 
-            if (i >= j)
+            if (i <= j)
             {
-                break;
-            }
-
-            (a[i], a[j]) = (a[j], a[i]);
-        }
-
-        (a[i], a[r]) = (a[r], a[i]);
-        QuickSortHoareRecursive(a, l, i - 1);
-        QuickSortHoareRecursive(a, i + 1, r);
-    }
-
-    public static void QuickSortLomuto(Span<int> a)
-    {
-        if (a.Length > 1)
-        {
-            QuickSortLomutoRecursive(a, 0, a.Length - 1);
-        }
-    }
-
-    private static void QuickSortLomutoRecursive(Span<int> a, int l, int r)
-    {
-        if (r <= l)
-        {
-            return;
-        }
-
-        int pivot = a[r];
-        int storeIdx = l;
-        for (int j = l; j < r; j++)
-        {
-            if (a[j] < pivot)
-            {
-                (a[storeIdx], a[j]) = (a[j], a[storeIdx]);
-                storeIdx++;
+                (a[i], a[j]) = (a[j], a[i]);
+                i++;
+                j--;
             }
         }
 
-        (a[storeIdx], a[r]) = (a[r], a[storeIdx]);
-        QuickSortLomutoRecursive(a, l, storeIdx - 1);
-        QuickSortLomutoRecursive(a, storeIdx + 1, r);
+        if (left < j)
+        {
+            QuickSortRecursive(a, left, j);
+        }
+
+        if (i < right)
+        {
+            QuickSortRecursive(a, i, right);
+        }
     }
 }
 
-file static class HashSetDrills
+file static class PrefixSumSubarray
 {
-    public static bool AreDisjoint(ReadOnlySpan<int> a, ReadOnlySpan<int> b)
-    {
-        HashSet<int> set = new HashSet<int>();
-        foreach (int x in a)
-        {
-            set.Add(x);
-        }
-
-        foreach (int y in b)
-        {
-            if (set.Contains(y))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    public static bool HasZeroSumSubarray(ReadOnlySpan<int> arr)
+    public static bool HasSubarrayWithSum(ReadOnlySpan<int> arr, long targetSum = 0)
     {
         HashSet<long> seenPrefixes = new HashSet<long> { 0L };
-        long sum = 0;
+        long runningSum = 0;
         foreach (int x in arr)
         {
-            sum += x;
-            if (x == 0 || !seenPrefixes.Add(sum))
+            runningSum += x;
+            if (seenPrefixes.Contains(runningSum - targetSum))
             {
                 return true;
             }
+
+            seenPrefixes.Add(runningSum);
         }
 
         return false;
     }
+}
 
-    public static int? FirstNonRepeating(ReadOnlySpan<int> arr)
+file sealed class CircularRingBuffer<T>
+{
+    private readonly T[] _buffer;
+    private readonly int _mask;
+    private int _head;
+    private int _tail;
+    private int _count;
+
+    public CircularRingBuffer(int capacityPowerOfTwo)
     {
-        Dictionary<int, int> counts = new Dictionary<int, int>();
-        foreach (int x in arr)
+        _buffer = new T[capacityPowerOfTwo];
+        _mask = capacityPowerOfTwo - 1;
+    }
+
+    public bool TryEnqueue(T item)
+    {
+        if (_count == _buffer.Length)
         {
-            counts[x] = counts.GetValueOrDefault(x) + 1;
+            return false;
         }
 
-        foreach (int x in arr)
+        _buffer[_tail] = item;
+        _tail = (_tail + 1) & _mask;
+        _count++;
+        return true;
+    }
+
+    public bool TryDequeue(out T? item)
+    {
+        if (_count == 0)
         {
-            if (counts[x] == 1)
-            {
-                return x;
-            }
+            item = default;
+            return false;
         }
 
-        return null;
+        item = _buffer[_head];
+        _head = (_head + 1) & _mask;
+        _count--;
+        return true;
     }
 }
 

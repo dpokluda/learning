@@ -81,6 +81,7 @@ public static int SolveZeroOneKnapsack(ReadOnlySpan<int> weights, ReadOnlySpan<i
 
 That 15-line method solves 0/1 Knapsack in **$O(N \cdot C)$ time and $O(C)$ space** with L1-cache-friendly sequential array access.
 Replacing `int[] dp` with `bool[] dp` (`dp[0] = true; dp[s] |= dp[s - num]`) immediately solves **Subset Sum** and **Equal Subset Sum Partition** (`target = totalSum / 2`) using the exact same backward loop!
+*(C#/.NET performance note: When `capacity <= 1024` on a high-QPS path, allocate the 1D table on the stack via **`Span<int> dp = stackalloc int[capacity + 1];`**—or rent from `ArrayPool<int>.Shared` for larger capacities—so the entire DP optimization executes with **zero GC heap allocations**. When using Top-Down Memoization in C#, represent composite state keys as a **`ValueTuple` (`Dictionary<(int Index, int RemainingCapacity), long>`)** or `readonly record struct`, which implements `IEquatable<T>` automatically and avoids boxing!)*
 
 ---
 

@@ -51,50 +51,28 @@ public sealed class Chapter19
     }
 
     [TestMethod]
-    public void Binary_tree_to_doubly_linked_list_and_boundary_perimeter_and_sibling_links_preserve_order()
+    public void Skip_list_maintains_sorted_order_and_multi_level_search_and_iterative_inorder_traversal_succeeds()
     {
-        // Build BST:
-        //       4
-        //     /   \
-        //    2     6
-        //   / \   / \
-        //  1   3 5   7
-        AvlNode rootForPerimeter = new AvlNode(4)
+        AvlNode root = new AvlNode(4)
         {
             Left = new AvlNode(2) { Left = new AvlNode(1), Right = new AvlNode(3) },
             Right = new AvlNode(6) { Left = new AvlNode(5), Right = new AvlNode(7) }
         };
 
-        IReadOnlyList<int> iterativeInOrder = BinaryTreeAlgorithms.TraverseInOrderIterative(rootForPerimeter);
+        IReadOnlyList<int> iterativeInOrder = BinaryTreeAlgorithms.TraverseInOrderIterative(root);
         CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }, iterativeInOrder.ToArray());
 
-        IReadOnlyList<int> perimeter = BinaryTreeAlgorithms.GetTreeBoundaryPerimeter(rootForPerimeter);
-        CollectionAssert.AreEqual(new[] { 4, 2, 1, 3, 5, 7, 6 }, perimeter.ToArray());
+        SkipList skipList = new SkipList(maxLevel: 4);
+        skipList.Insert(30, level: 2);
+        skipList.Insert(10, level: 1);
+        skipList.Insert(50, level: 3);
+        skipList.Insert(20, level: 0);
+        skipList.Insert(40, level: 1);
 
-        AvlNode? dllHead = BinaryTreeAlgorithms.ConvertBinaryTreeToDoublyLinkedList(rootForPerimeter);
-        List<int> forward = new List<int>();
-        AvlNode? curr = dllHead;
-        AvlNode? tail = null;
-        while (curr is not null)
-        {
-            forward.Add(curr.Key);
-            tail = curr;
-            curr = curr.Right;
-        }
-
-        CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }, forward);
-        Assert.IsNotNull(tail);
-        Assert.AreEqual(6, tail.Left?.Key);
-
-        PrefixTrie sortTrie = new PrefixTrie();
-        sortTrie.Insert("delta");
-        sortTrie.Insert("alpha");
-        sortTrie.Insert("charlie");
-        sortTrie.Insert("bravo");
-        Assert.AreEqual(4, sortTrie.CountWords());
-        CollectionAssert.AreEqual(
-            new[] { "alpha", "bravo", "charlie", "delta" },
-            PrefixTrie.SortArrayWithTrie(["delta", "alpha", "charlie", "bravo"]).ToArray());
+        Assert.IsTrue(skipList.Contains(20));
+        Assert.IsTrue(skipList.Contains(50));
+        Assert.IsFalse(skipList.Contains(25));
+        CollectionAssert.AreEqual(new[] { 10, 20, 30, 40, 50 }, skipList.GetLevelZeroSorted().ToArray());
     }
 }
 
@@ -322,33 +300,6 @@ file sealed class PrefixTrie
         return longest;
     }
 
-    public int CountWords()
-    {
-        return CountWords(_root);
-    }
-
-    public static IReadOnlyList<string> SortArrayWithTrie(ReadOnlySpan<string> words)
-    {
-        PrefixTrie trie = new PrefixTrie();
-        foreach (string w in words)
-        {
-            trie.Insert(w);
-        }
-
-        return trie.GetWordsWithPrefix(string.Empty);
-    }
-
-    private static int CountWords(TrieNode node)
-    {
-        int count = node.IsEndOfWord ? 1 : 0;
-        foreach (TrieNode child in node.Children.Values)
-        {
-            count += CountWords(child);
-        }
-
-        return count;
-    }
-
     private static void CollectWords(TrieNode node, string currentPrefix, List<string> output)
     {
         if (node.IsEndOfWord)
@@ -386,102 +337,81 @@ file static class BinaryTreeAlgorithms
 
         return result;
     }
+}
 
-    public static AvlNode? ConvertBinaryTreeToDoublyLinkedList(AvlNode? root)
+file sealed class SkipList
+{
+    private sealed class Node
     {
-        AvlNode? head = null;
-        AvlNode? prev = null;
+        public int Key { get; }
+        public Node?[] Next { get; }
 
-        void StitchInOrder(AvlNode? node)
+        public Node(int key, int maxLevel)
         {
-            if (node is null)
-            {
-                return;
-            }
-
-            StitchInOrder(node.Left);
-            if (prev is null)
-            {
-                head = node;
-            }
-            else
-            {
-                prev.Right = node;
-                node.Left = prev;
-            }
-
-            prev = node;
-            StitchInOrder(node.Right);
+            Key = key;
+            Next = new Node?[maxLevel + 1];
         }
-
-        StitchInOrder(root);
-        return head;
     }
 
-    public static IReadOnlyList<int> GetTreeBoundaryPerimeter(AvlNode? root)
+    private readonly int _maxLevel;
+    private readonly Node _head;
+
+    public SkipList(int maxLevel)
     {
-        List<int> perimeter = new List<int>();
-        if (root is null)
+        _maxLevel = maxLevel;
+        _head = new Node(int.MinValue, maxLevel);
+    }
+
+    public void Insert(int key, int level)
+    {
+        int clampedLevel = Math.Clamp(level, 0, _maxLevel);
+        Node?[] update = new Node?[_maxLevel + 1];
+        Node curr = _head;
+
+        for (int lvl = _maxLevel; lvl >= 0; lvl--)
         {
-            return perimeter;
+            while (curr.Next[lvl] is not null && curr.Next[lvl]!.Key < key)
+            {
+                curr = curr.Next[lvl]!;
+            }
+
+            update[lvl] = curr;
         }
 
-        static bool IsLeaf(AvlNode n) => n.Left is null && n.Right is null;
-
-        perimeter.Add(root.Key);
-        if (IsLeaf(root))
+        Node inserted = new Node(key, clampedLevel);
+        for (int lvl = 0; lvl <= clampedLevel; lvl++)
         {
-            return perimeter;
+            inserted.Next[lvl] = update[lvl]!.Next[lvl];
+            update[lvl]!.Next[lvl] = inserted;
+        }
+    }
+
+    public bool Contains(int key)
+    {
+        Node curr = _head;
+        for (int lvl = _maxLevel; lvl >= 0; lvl--)
+        {
+            while (curr.Next[lvl] is not null && curr.Next[lvl]!.Key < key)
+            {
+                curr = curr.Next[lvl]!;
+            }
         }
 
-        AvlNode? curr = root.Left;
+        Node? candidate = curr.Next[0];
+        return candidate is not null && candidate.Key == key;
+    }
+
+    public IReadOnlyList<int> GetLevelZeroSorted()
+    {
+        List<int> result = new List<int>();
+        Node? curr = _head.Next[0];
         while (curr is not null)
         {
-            if (!IsLeaf(curr))
-            {
-                perimeter.Add(curr.Key);
-            }
-
-            curr = curr.Left ?? curr.Right;
+            result.Add(curr.Key);
+            curr = curr.Next[0];
         }
 
-        void CollectLeaves(AvlNode? n)
-        {
-            if (n is null)
-            {
-                return;
-            }
-
-            if (IsLeaf(n))
-            {
-                perimeter.Add(n.Key);
-                return;
-            }
-
-            CollectLeaves(n.Left);
-            CollectLeaves(n.Right);
-        }
-
-        CollectLeaves(root);
-
-        Stack<int> rightBoundary = new Stack<int>();
-        curr = root.Right;
-        while (curr is not null)
-        {
-            if (!IsLeaf(curr))
-            {
-                rightBoundary.Push(curr.Key);
-            }
-
-            curr = curr.Right ?? curr.Left;
-        }
-
-        while (rightBoundary.Count > 0)
-        {
-            perimeter.Add(rightBoundary.Pop());
-        }
-
-        return perimeter;
+        return result;
     }
 }
 
