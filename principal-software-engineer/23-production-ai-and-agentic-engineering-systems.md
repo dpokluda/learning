@@ -1,4 +1,4 @@
-# 24: Production AI and Agentic Engineering Systems (MCP, Hybrid RAG, and Spec-Driven Workflows)
+# 23: Production AI and Agentic Engineering Systems (MCP, Hybrid RAG, and Spec-Driven Workflows)
 
 Over the past few years, Large Language Models (`LLMs`) and autonomous coding/operations agents have moved from experimental prototypes to core components of enterprise software platforms and engineering workflows.
 Yet many teams approach AI integration with a dangerous blind spot: they treat an LLM as an infallible oracle and wire an unstructured prompt directly to production databases or shell tools, only to watch the agent hallucinate non-existent API parameters, get lost in sprawling 50-page human wikis during a live severity-one outage, or overwrite a teammate's uncommitted code changes in a shared working directory.
@@ -6,9 +6,9 @@ Yet many teams approach AI integration with a dangerous blind spot: they treat a
 A Principal Systems Architect views an LLM through a completely different lens:
 > **An LLM is a high-latency (`500 ms to 30 s`), non-deterministic, context-window-bounded, stateless reasoning component that must be wrapped in deterministic systems engineering: typed protocol schemas (`Model Context Protocol`), hybrid retrieval (`Lexical + Semantic + Graph RAG`), strict read/write capability sandboxes, and isolated specification-driven workflows (`Git worktrees + durable checkpoints + automated verification gates`).**
 
-This module examines how to architect production-grade AI and agentic engineering systems using the exact same distributed-systems rigor we applied in Modules 01 through 23: the **Model Context Protocol (`MCP`)** architecture, **Agent-Ready Structured Knowledge Bases and Hybrid Reciprocal Rank Fusion (`RRF`) Retrieval** for automated incident investigation, and **Specification-Driven Multi-Agent Engineering Workflows**.
+This module examines how to architect production-grade AI and agentic engineering systems using the exact same distributed-systems rigor we applied in Modules 01 through 22: the **Model Context Protocol (`MCP`)** architecture, **Agent-Ready Structured Knowledge Bases and Hybrid Reciprocal Rank Fusion (`RRF`) Retrieval** for automated incident investigation, and **Specification-Driven Multi-Agent Engineering Workflows**.
 
-> **Prerequisite:** [Module 13: Microservices, Messaging, and Event-Driven Architecture](./13-microservices-messaging-and-event-driven-architecture.md), [Module 19: Trees, Tries, and Spatial Indexing](./19-trees-tries-and-spatial-indexing.md), and [Module 20: Hash Tables, Heaps, and Graphs](./20-hash-tables-heaps-and-graphs.md).
+> **Prerequisite:** [Module 12: Distributed Identity, Authorization, and Cryptography](./12-distributed-identity-authorization-and-cryptography.md), [Module 15: Microservices, Messaging, and Event-Driven Architecture](./15-microservices-messaging-and-event-driven-architecture.md), and [Module 22: Observability, Distributed Tracing, and SLO Engineering](./22-observability-distributed-tracing-and-slo-engineering.md).
 
 ---
 
@@ -243,7 +243,7 @@ A Principal-grade **Specification-Driven Multi-Agent Workflow** coordinates agen
 ```
 
 1. **Living Specification and Dependency DAG (`Spec-Driven Development`)**:
-   Before spawning implementation agents, you author a concise **Specification (`spec.md`)** and **Implementation Plan (`plan.md`)** defining the exact types, invariants, and non-goals, and decompose the work into a **Directed Acyclic Graph (`DAG`) of tasks** (where dependent tasks remain blocked until their prerequisites are verified `done`, Module 20).
+   Before spawning implementation agents, you author a concise **Specification (`spec.md`)** and **Implementation Plan (`plan.md`)** defining the exact types, invariants, and non-goals, and decompose the work into a **Directed Acyclic Graph (`DAG`) of tasks** (where dependent tasks remain blocked until their prerequisites are verified `done`, Module 25).
 2. **Isolated Git Worktree per Agent Session (`Zero Filesystem Contention`)**:
    Every parallel coding agent or bounded experiment runs inside its own dedicated **Git Worktree (`git worktree add`)** on its own feature branch. Because each worktree has an independent filesystem directory while sharing the underlying `.git` object store in $O(1)$ disk space, five agents can build, test, and format code simultaneously in complete isolation!
 3. **Automated Verification Gates (`Build -> Test -> Format -> Review`)**:
@@ -268,13 +268,13 @@ The **Model Context Protocol (`MCP`)** standardizes how agents access read-only 
 For automated incident triage and engineering Q&A, converting messy human wikis into **heading-aligned, frontmatter-tagged Markdown with explicit symptom-to-query trees** and combining **Lexical Search (`BM25`)**, **Dense Vector Embeddings**, and **Code Graph Traversal** via **Reciprocal Rank Fusion (`RRF`, $\sum \frac{1}{k + \text{rank}_m(d)}$)** eliminates both vocabulary-mismatch misses and exact-identifier hallucinations.
 And for software engineering delivery, **Spec-Driven Multi-Agent Workflows** combine explicit **Task DAGs**, **isolated Git Worktrees per agent**, **durable Session Checkpoints**, and **automated build/test/review gates**.
 
-To test your mastery before moving to Part VII (System Design Methodology, Principal Leadership, and Reference), work through this concrete **Reciprocal Rank Fusion (`RRF`)** calculation with $k = 60$:
+To test your mastery before moving to Part VI (Algorithms and Data Structures for Systems and Coding Loops), work through this concrete **Reciprocal Rank Fusion (`RRF`)** calculation with $k = 60$:
 Suppose an on-call agent searches for `"ErrorCode 0x80072EE2 lease expired during GC pause"` across 10,000 TSGs:
 - **Document A** (which contains the exact string `0x80072EE2` and explains the lease timeout) ranks **`#2` in Lexical BM25** and **`#2` in Semantic Vector Search**.
 - **Document B** (a generic list of HTTP hex codes that mentions `0x80072EE2` ten times in a table but has nothing to do with leases) ranks **`#1` in Lexical BM25**, but ranks **`#500` in Semantic Vector Search**.
 Compute the exact RRF scores $\text{RRF}(A)$ and $\text{RRF}(B)$ using $k = 60$.
 Why does **Document A** win the #1 fused ranking ($\text{RRF}(A) = \frac{2}{62} \approx 0.03226 > \text{RRF}(B) = \frac{1}{61} + \frac{1}{560} \approx 0.01818$), and why would a naive **raw-score addition (`BM25_Score + Cosine_Score`)** have mistakenly ranked Document B #1 instead?
-If that RRF math and score-scale invariance are clear, proceed to [Module 25: System Design Methodology and Architecture Reviews](./25-system-design-methodology-and-architecture-reviews.md).
+If that RRF math and score-scale invariance are clear, proceed to [Module 24: Trees, Tries, Skip Lists, and Spatial Indexing](./24-trees-tries-and-spatial-indexing.md).
 
 ---
 

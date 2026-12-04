@@ -1,11 +1,11 @@
-# 21: Dynamic Programming, Greedy Algorithms, and Coding Patterns
+# 26: Dynamic Programming, Greedy Algorithms, and Coding Patterns
 
 Why do senior and Principal engineering loops still test algorithmic problem-solving alongside system design and leadership?
 Not because anyone expects you to invert a binary tree on a whiteboard for sport, but because **production optimization bottlenecks; such as packing variable-sized update deltas into bandwidth budgets, computing line-by-line configuration diffs, scheduling non-overlapping maintenance windows, sliding time windows over telemetry streams, and merging sorted shard cursors; are direct instances of Dynamic Programming, Greedy Optimization, and the 20 Essential Coding Patterns**.
 When you recognize the underlying structural pattern of a problem in thirty seconds, you do not fumble around with ad-hoc nested loops that blow up to $O(N^2)$ or $O(2^N)$ in production; you reach directly for the proven $O(N)$ or $O(N \log N)$ invariant.
 This module demystifies **Dynamic Programming** (optimal substructure, overlapping subproblems, top-down memoization vs bottom-up tabulation, and state-space compression), establishes when **Greedy Algorithms** are provably optimal versus when they fail, and provides a complete, concrete field guide to the **20 Essential Coding Patterns**.
 
-> **Prerequisite:** [Module 18: Capacity Planning and Asymptotic Analysis](./18-capacity-planning-and-asymptotic-analysis.md), [Module 19: Trees, Tries, and Spatial Indexing](./19-trees-tries-and-spatial-indexing.md), and [Module 20: Hash Tables, Heaps, and Graphs](./20-hash-tables-heaps-and-graphs.md).
+> **Prerequisite:** [Module 02: Capacity Planning and Asymptotic Analysis](./02-capacity-planning-and-asymptotic-analysis.md), [Module 24: Trees, Tries, and Spatial Indexing](./24-trees-tries-and-spatial-indexing.md), and [Module 25: Hash Tables, Heaps, and Graphs](./25-hash-tables-heaps-and-graphs.md).
 
 ---
 
@@ -160,7 +160,7 @@ public static (long TotalWeight, IReadOnlyList<(int From, int To, long Weight)> 
 }
 ```
 
-Notice the structural kinship between **Prim's MST Algorithm** and **Dijkstra's Shortest-Path Algorithm** (Module 20): both grow a visited set $S$ from a starting vertex using a Min-Heap! The only difference is the priority key pushed into the Min-Heap: **Prim's** orders by the **individual crossing edge weight $w(u, v)$** (to minimize total tree weight), whereas **Dijkstra's** orders by the **cumulative path distance from the source $\text{dist}[u] + w(u, v)$** (to minimize root-to-node path latency).
+Notice the structural kinship between **Prim's MST Algorithm** and **Dijkstra's Shortest-Path Algorithm** (Module 25): both grow a visited set $S$ from a starting vertex using a Min-Heap! The only difference is the priority key pushed into the Min-Heap: **Prim's** orders by the **individual crossing edge weight $w(u, v)$** (to minimize total tree weight), whereas **Dijkstra's** orders by the **cumulative path distance from the source $\text{dist}[u] + w(u, v)$** (to minimize root-to-node path latency).
 
 ---
 
@@ -185,7 +185,7 @@ When you encounter an algorithmic problem in a design review, performance optimi
 | **13** | **Bitwise XOR** | Find the 1 or 2 elements appearing an odd number of times when all others appear twice, in $O(1)$ space. | Exploits associative/commutative identities **$x \oplus x = 0$** and **$x \oplus 0 = x$**. XORing all elements cancels every paired duplicate to `0`, leaving the unique number (or `a ^ b`, which can be split by its lowest set bit `diffBit = xor & -xor`). **$O(N)$ time, $O(1)$ space.** |
 | **14** | **Top-$K$ Elements** | Find the $K$ largest, $K$ smallest, or $K$ most frequent items in a stream of size $N \gg K$. | Maintain a **Min-Heap of fixed size $K$**: push the first $K$ items; for each remaining item `x`, if `x > minHeap.Peek()`, `DequeueEnqueue(x)`. Never sort all $N$ items! **$O(N \log K)$ time, $O(K)$ space.** |
 | **15** | **$K$-Way Merge** | Merge $K$ sorted lists, arrays, or SSTable iterators, or find the smallest range covering all $K$ lists. | Push the head `(value, listIndex, elementIndex)` of each of the $K$ lists into a **Min-Heap of size $K$**; repeatedly pop the minimum and push the next element from that same list. **$O(N \log K)$ time, $O(K)$ space.** |
-| **16** | **Topological Sort** | Task scheduling, course prerequisites, or package build ordering with directed dependencies `(u -> v)`. | Compute `InDegree[]` and run **Kahn's BFS Queue** starting from `InDegree == 0` nodes (Module 20). **$O(V + E)$ time.** |
+| **16** | **Topological Sort** | Task scheduling, course prerequisites, or package build ordering with directed dependencies `(u -> v)`. | Compute `InDegree[]` and run **Kahn's BFS Queue** starting from `InDegree == 0` nodes (Module 25). **$O(V + E)$ time.** |
 | **17** | **Trie (Prefix Tree)** | Autocomplete, dictionary word search on a grid, or longest-prefix matching over strings. | Walk character transitions from root in **$O(L)$ time**; combine with backtracking on 2D boards to prune dead character branches immediately. |
 | **18** | **Backtracking** | Constraint satisfaction (N-Queens, Sudoku, valid parentheses, word break, IP segmentation). | `Choose -> Explore -> Unchoose`: mutate candidate state in place, recurse if pruning constraints pass, and undo the mutation immediately after the recursive call returns. |
 | **19** | **Monotonic Stack / Deque** | Find the **Next Greater / Smaller Element** for every index, Largest Rectangle in Histogram, or **Sliding Window Maximum**. | Maintain a stack of indices whose values are strictly monotonic (`decreasing` to find Next Greater Element). When `arr[i] > arr[stack.Peek()]`, `arr[i]` is the Next Greater Element for `stack.Pop()`! Every index is pushed once and popped at most once: **$O(N)$ amortized time!** |
@@ -256,7 +256,7 @@ In **Atlas**, these algorithmic patterns run in production across the rollout an
 **Greedy Algorithms** make irrevocable locally optimal choices (such as sorting by **Earliest Finish Time** in Interval Scheduling, **Value-to-Weight Ratio** in Fractional Knapsack, **Lowest Frequencies** in Huffman Coding, or **Minimum Crossing Edges** in **Prim's and Kruskal's Minimum Spanning Tree** algorithms) and succeed only when the **Greedy Choice Property** holds.
 And the **20 Essential Coding Patterns** (`Two Pointers`, `Fast & Slow Pointers`, `Sliding Window`, `Merge Intervals`, `Cyclic Sort`, `In-Place List Reversal`, `Matrix BFS/DFS`, `Tree BFS/DFS`, `Two Heaps`, `Subsets`, `Modified Binary Search`, `Bitwise XOR`, `Top-K`, `K-Way Merge`, `Topological Sort`, `Trie`, `Backtracking`, `Monotonic Stack`, and `Knapsack DP`) map recurring structural problems directly to optimal time and space bounds.
 
-To test your understanding before moving to Part VI (Principal Platform Architecture, Multi-Tenancy, and Production AI), consider this changed case: in the **0/1 Knapsack 1D array algorithm** in Section 1, what happens if you accidentally change the inner loop from `for (int c = capacity; c >= weight; c--)` (backward) to **`for (int c = weight; c <= capacity; c++)` (forward)**?
+To test your understanding before moving to Part VII (Principal Engineering Leadership, System Design, and Behavioral Execution), consider this changed case: in the **0/1 Knapsack 1D array algorithm** in Section 1, what happens if you accidentally change the inner loop from `for (int c = capacity; c >= weight; c--)` (backward) to **`for (int c = weight; c <= capacity; c++)` (forward)**?
 Trace the forward loop on a single item of `weight = 2, profit = 10` with `capacity = 6` (`dp[2]`, then `dp[4]`, then `dp[6]`).
 Why does the forward loop allow the same single item to be picked **3 times** (`dp[6] = 30`), transforming the algorithm from **0/1 Knapsack** into **Unbounded Knapsack**?
 If that direction-of-iteration invariant is not crystal clear, review **Section 1** before continuing.

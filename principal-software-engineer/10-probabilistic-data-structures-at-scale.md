@@ -1,4 +1,4 @@
-# 09: Probabilistic Data Structures at Scale
+# 10: Probabilistic Data Structures at Scale
 
 Exactness is expensive.
 If a service needs to check whether a 64-byte string key exists in a set of 1 billion keys, storing those 1 billion keys in an exact `HashSet<string>` requires over 64 GB of RAM (plus object header and bucket pointer overhead).
@@ -14,13 +14,13 @@ This module covers the four essential probabilistic structures in systems engine
 - **HyperLogLog $\to$ cardinality**: *"Approximately how many distinct values have I seen?"* (compresses distinct-count evidence into leading-zero registers)
 - **`t-digest` $\to$ distribution**: *"How are observed values distributed, and what are `p50`, `p95`, and `p99`?"* (compresses the shape of a numeric distribution into weighted centroids)
 
-> **Prerequisite:** [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md) (specifically SSTable read paths) and [Module 08: Data Partitioning and Hashing Schemes](./08-data-partitioning-and-hashing-schemes.md).
+> **Prerequisite:** [Module 07: Write-Ahead Logs and Storage Engines](./07-write-ahead-logs-and-storage-engines.md) (specifically SSTable read paths) and [Module 09: Data Partitioning and Hashing Schemes](./09-data-partitioning-and-hashing-schemes.md).
 
 ---
 
 ## 1. Bloom filters: zero false negatives in under 10 bits per key
 
-Suppose an LSM-Tree tablet server (Module 06) holds 20 immutable SSTable files on disk, and a client queries a key `K` that happens to exist only in the oldest SSTable (or does not exist in the database at all).
+Suppose an LSM-Tree tablet server (Module 07) holds 20 immutable SSTable files on disk, and a client queries a key `K` that happens to exist only in the oldest SSTable (or does not exist in the database at all).
 Without an in-memory filter, the storage engine would have to binary-search the index and perform a disk read on all 20 SSTables just to discover that 19 of them do not contain `K`[^bigtable-2006].
 We want a tiny in-memory structure per SSTable that answers the question *"Could key `K` possibly be in this file?"* with two asymmetric guarantees:
 1. **Zero False Negatives (`FN = 0%`)**: If the filter says *"No, `K` is not in the set,"* then `K` is **100% guaranteed not to be in the set**, and we can safely skip the disk read!
@@ -124,7 +124,7 @@ How do width $w$ and depth $d$ control accuracy?
 
 Two properties make Count-Min Sketch a staple in distributed systems interviews:
 - **Distributed merging**: Two sketches with identical `(d, w)` and hash seeds from different servers merge simply by **adding their matrices element-wise** (`merged[r, c] = nodeA[r, c] + nodeB[r, c]`).
-- **Tracking Top-$K$ Heavy Hitters**: Pair a Count-Min Sketch with a small **Min-Heap of size $K$** (Module 20). Whenever `Increment(item)` returns an estimated count greater than the smallest item at the root of the Min-Heap, update or insert `item` in the Min-Heap.
+- **Tracking Top-$K$ Heavy Hitters**: Pair a Count-Min Sketch with a small **Min-Heap of size $K$** (Module 25). Whenever `Increment(item)` returns an estimated count greater than the smallest item at the root of the Min-Heap, update or insert `item` in the Min-Heap.
 
 ---
 
@@ -257,8 +257,8 @@ When choosing or reviewing a probabilistic structure, anchor on the single word 
 ## 4. Probabilistic structures in the Atlas platform
 
 In **Atlas**, all four sketches protect the hot path from memory exhaustion and unnecessary I/O:
-- **Bloom Filters for SSTables and Cache Penetration Shielding**: Every immutable telemetry SSTable on disk has a 10-bit-per-key Bloom filter (`~1%` FP rate) pinned in RAM. In addition, the public Device Provisioning API maintains a regional Bloom filter of all valid registered `DeviceSerialNumber` values in memory at the API Gateway. When a misconfigured or malicious device floods the gateway with requests for non-existent serial numbers (a **cache penetration attack**, Module 11), the gateway's Bloom filter rejects 99% of non-existent IDs in 50 nanoseconds without touching Redis or PostgreSQL.
-- **Count-Min Sketch + Min-Heap for Hot-Tenant Detection**: Every regional ingestion router feeds incoming `(TenantId, DeviceId)` keys into a rotating 1-minute Count-Min Sketch ($d = 5, w = 4096$). Whenever a key's estimated rate crosses the single-shard safe threshold, it is promoted into the **Hot-Key Registry**, triggering automatic key salting (Module 08) and per-tenant rate throttling (Module 12).
+- **Bloom Filters for SSTables and Cache Penetration Shielding**: Every immutable telemetry SSTable on disk has a 10-bit-per-key Bloom filter (`~1%` FP rate) pinned in RAM. In addition, the public Device Provisioning API maintains a regional Bloom filter of all valid registered `DeviceSerialNumber` values in memory at the API Gateway. When a misconfigured or malicious device floods the gateway with requests for non-existent serial numbers (a **cache penetration attack**, Module 13), the gateway's Bloom filter rejects 99% of non-existent IDs in 50 nanoseconds without touching Redis or PostgreSQL.
+- **Count-Min Sketch + Min-Heap for Hot-Tenant Detection**: Every regional ingestion router feeds incoming `(TenantId, DeviceId)` keys into a rotating 1-minute Count-Min Sketch ($d = 5, w = 4096$). Whenever a key's estimated rate crosses the single-shard safe threshold, it is promoted into the **Hot-Key Registry**, triggering automatic key salting (Module 09) and per-tenant rate throttling (Module 14).
 - **HyperLogLog for Real-Time Fleet Rollout Dashboards**: To display "Unique Devices Updated in the Last Hour" across 10,000 tenant rollouts without executing `SELECT COUNT(DISTINCT DeviceId)` over billions of rows, stream processors update one 12 KB HyperLogLog register array per rollout and merge them across regions in milliseconds.
 - **`t-digest` for Hierarchical Tail-Latency Aggregation**: Each gateway and storage node aggregates per-minute request latencies into a compact `t-digest` (`~4 KB`). Regional and global observability pipelines merge those centroid sketches (`server -> rack -> region -> global`) to compute accurate fleet-wide `p50`, `p95`, `p99`, and `p99.9` latencies without shipping billions of raw latency events or committing the statistical error of averaging percentiles across nodes.
 

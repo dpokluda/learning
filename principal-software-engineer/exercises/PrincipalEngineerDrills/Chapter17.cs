@@ -4,110 +4,104 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter17
 {
     [TestMethod]
-    public void Kafka_partition_exposes_records_only_up_to_high_water_mark_and_deduplicates_idempotent_producer()
+    public void Gfs_primary_chunk_server_pads_chunk_at_64mb_boundary_and_assigns_deterministic_append_offsets()
     {
-        KafkaPartitionLeader partition = new KafkaPartitionLeader(isrCount: 2);
+        GfsChunkPrimary primary = new GfsChunkPrimary(maxChunkBytes: 100);
 
-        long offset0 = partition.ProduceIdempotent(producerId: 99, sequenceNumber: 0, payload: "msg-0");
-        long offset0Retry = partition.ProduceIdempotent(producerId: 99, sequenceNumber: 0, payload: "msg-0");
-        long offset1 = partition.ProduceIdempotent(producerId: 99, sequenceNumber: 1, payload: "msg-1");
+        (bool RollToNextChunk, int Offset) append1 = primary.RecordAppend(recordBytes: 60);
+        (bool RollToNextChunk, int Offset) append2ExceedingBoundary = primary.RecordAppend(recordBytes: 50);
 
-        Assert.AreEqual(0, offset0);
-        Assert.AreEqual(0, offset0Retry);
-        Assert.AreEqual(1, offset1);
+        Assert.IsFalse(append1.RollToNextChunk);
+        Assert.AreEqual(0, append1.Offset);
 
-        // Before Follower fetches, High-Water Mark is -1, so consumers see 0 records
-        Assert.IsEmpty(partition.FetchConsumerVisible());
-
-        // Follower fetches up to offset 0 -> HWM advances to 0 -> Consumer sees only msg-0
-        partition.AckFollowerReplication(followerReplicatedOffset: 0);
-        IReadOnlyList<string> visibleAfterFirstAck = partition.FetchConsumerVisible();
-        Assert.HasCount(1, visibleAfterFirstAck);
-        Assert.AreEqual("msg-0", visibleAfterFirstAck[0]);
+        // 60 + 50 > 100: Primary pads current chunk to 100 and instructs client to retry on next chunk!
+        Assert.IsTrue(append2ExceedingBoundary.RollToNextChunk);
+        Assert.AreEqual(100, primary.CurrentLengthBytes);
     }
 
     [TestMethod]
-    public void Consumer_group_assignor_caps_active_consumers_at_partition_count()
+    public void Chubby_session_enters_jeopardy_grace_window_on_master_failover_and_validates_sequencers()
     {
-        IReadOnlyDictionary<string, List<int>> assignment =
-            KafkaConsumerGroupAssignor.AssignPartitions(partitionCount: 3, consumerIds: ["c1", "c2", "c3", "c4"]);
+        ChubbyCoordinator cell = new ChubbyCoordinator(jeopardyGraceMs: 45_000);
+        ChubbySequencer seq1 = cell.AcquireExclusiveLock("/ls/cell/bigtable/master", "server-a", leaseExpiresAtMs: 10_000);
 
-        Assert.HasCount(1, assignment["c1"]);
-        Assert.HasCount(1, assignment["c2"]);
-        Assert.HasCount(1, assignment["c3"]);
-        Assert.IsEmpty(assignment["c4"]);
+        // At t = 12,000ms (2s after local lease expiry during Master failover), client is within 45s Jeopardy window
+        Assert.IsTrue(cell.IsSessionSavedByJeopardy("/ls/cell/bigtable/master", nowMs: 12_000));
+
+        // Once lease + jeopardy expires (at t = 60,000ms), server-b acquires the lock with higher sequencer generation
+        ChubbySequencer seq2 = cell.AcquireExclusiveLock("/ls/cell/bigtable/master", "server-b", leaseExpiresAtMs: 70_000, nowMs: 60_000);
+        Assert.IsFalse(cell.CheckSequencer(seq1));
+        Assert.IsTrue(cell.CheckSequencer(seq2));
     }
 }
 
-file sealed class KafkaPartitionLeader
+file sealed class GfsChunkPrimary
 {
-    private readonly int _isrCount;
-    private readonly List<string> _log = new List<string>();
-    private readonly Dictionary<long, int> _lastProducerSeq = new Dictionary<long, int>();
-    private readonly Dictionary<(long Pid, int Seq), long> _producerOffsetMap = new Dictionary<(long, int), long>();
-    private long _highWaterMark = -1;
+    private readonly int _maxChunkBytes;
 
-    public KafkaPartitionLeader(int isrCount)
+    public int CurrentLengthBytes { get; private set; }
+
+    public GfsChunkPrimary(int maxChunkBytes)
     {
-        _isrCount = isrCount;
+        _maxChunkBytes = maxChunkBytes;
     }
 
-    public long ProduceIdempotent(long producerId, int sequenceNumber, string payload)
+    public (bool RollToNextChunk, int Offset) RecordAppend(int recordBytes)
     {
-        if (_lastProducerSeq.TryGetValue(producerId, out int lastSeq) && sequenceNumber <= lastSeq)
+        if (CurrentLengthBytes + recordBytes > _maxChunkBytes)
         {
-            return _producerOffsetMap[(producerId, sequenceNumber)];
+            CurrentLengthBytes = _maxChunkBytes;
+            return (RollToNextChunk: true, Offset: -1);
         }
 
-        long assignedOffset = _log.Count;
-        _log.Add(payload);
-        _lastProducerSeq[producerId] = sequenceNumber;
-        _producerOffsetMap[(producerId, sequenceNumber)] = assignedOffset;
-
-        if (_isrCount == 1)
-        {
-            _highWaterMark = assignedOffset;
-        }
-
-        return assignedOffset;
-    }
-
-    public void AckFollowerReplication(long followerReplicatedOffset)
-    {
-        if (followerReplicatedOffset < _log.Count && followerReplicatedOffset > _highWaterMark)
-        {
-            _highWaterMark = followerReplicatedOffset;
-        }
-    }
-
-    public IReadOnlyList<string> FetchConsumerVisible()
-    {
-        List<string> visible = new List<string>();
-        for (int i = 0; i <= _highWaterMark && i < _log.Count; i++)
-        {
-            visible.Add(_log[i]);
-        }
-
-        return visible;
+        int assignedOffset = CurrentLengthBytes;
+        CurrentLengthBytes += recordBytes;
+        return (RollToNextChunk: false, Offset: assignedOffset);
     }
 }
 
-file static class KafkaConsumerGroupAssignor
+file readonly record struct ChubbySequencer(string LockPath, long GenerationNumber);
+
+file sealed class ChubbyCoordinator
 {
-    public static IReadOnlyDictionary<string, List<int>> AssignPartitions(int partitionCount, ReadOnlySpan<string> consumerIds)
+    private readonly long _jeopardyGraceMs;
+    private readonly Dictionary<string, (string Owner, long LeaseExpiresAtMs, long Generation)> _locks =
+        new Dictionary<string, (string, long, long)>(StringComparer.Ordinal);
+    private long _generationCounter;
+
+    public ChubbyCoordinator(long jeopardyGraceMs)
     {
-        Dictionary<string, List<int>> map = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        foreach (string cid in consumerIds)
+        _jeopardyGraceMs = jeopardyGraceMs;
+    }
+
+    public ChubbySequencer AcquireExclusiveLock(string path, string owner, long leaseExpiresAtMs, long nowMs = 0)
+    {
+        if (_locks.TryGetValue(path, out (string Owner, long LeaseExpiresAtMs, long Generation) existing))
         {
-            map[cid] = new List<int>();
+            if (nowMs < existing.LeaseExpiresAtMs + _jeopardyGraceMs)
+            {
+                throw new InvalidOperationException("Lock is still held or inside Jeopardy grace window.");
+            }
         }
 
-        for (int p = 0; p < partitionCount; p++)
+        _generationCounter++;
+        _locks[path] = (owner, leaseExpiresAtMs, _generationCounter);
+        return new ChubbySequencer(path, _generationCounter);
+    }
+
+    public bool IsSessionSavedByJeopardy(string path, long nowMs)
+    {
+        if (!_locks.TryGetValue(path, out (string Owner, long LeaseExpiresAtMs, long Generation) existing))
         {
-            string targetConsumer = consumerIds[p % consumerIds.Length];
-            map[targetConsumer].Add(p);
+            return false;
         }
 
-        return map;
+        return nowMs <= existing.LeaseExpiresAtMs + _jeopardyGraceMs;
+    }
+
+    public bool CheckSequencer(ChubbySequencer sequencer)
+    {
+        return _locks.TryGetValue(sequencer.LockPath, out (string Owner, long LeaseExpiresAtMs, long Generation) active) &&
+               active.Generation == sequencer.GenerationNumber;
     }
 }

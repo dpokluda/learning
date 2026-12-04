@@ -4,160 +4,148 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter22
 {
     [TestMethod]
-    public void Zero_dependency_stamp_cache_hydrates_snapshot_and_reconciles_overlapping_change_queue_deltas_monotonically()
+    public void Tail_based_trace_sampler_routes_same_trace_to_same_collector_and_retains_all_errors_and_outliers()
     {
-        PolicySnapshot baseline = new PolicySnapshot(
-            SnapshotVersion: 500,
-            Rules:
-            [
-                new PolicyRule("pol-1", Version: 490, CompiledExpression: "sku == 'pro'"),
-                new PolicyRule("pol-2", Version: 500, CompiledExpression: "region == 'eu'")
-            ]);
+        TailBasedTraceSampler sampler = new TailBasedTraceSampler(
+            slowLatencyThresholdMs: 200,
+            baselineSampleProbability: 0.0); // 0% baseline proves retention is purely error/latency-driven here
 
-        // Out-of-order and overlapping queue events around snapshot boundary 500:
-        PolicyDeltaEvent[] deltas =
+        string traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        int collectorFromGateway = TailBasedTraceSampler.SelectCollectorNode(traceId, collectorCount: 16);
+        int collectorFromWorker = TailBasedTraceSampler.SelectCollectorNode(traceId, collectorCount: 16);
+        Assert.AreEqual(collectorFromGateway, collectorFromWorker);
+
+        TraceSpanRecord[] healthyFastTrace =
         [
-            new PolicyDeltaEvent(SequenceVersion: 498, DeltaOperation.Upsert, "pol-1", "stale-before-snapshot"),
-            new PolicyDeltaEvent(SequenceVersion: 502, DeltaOperation.Upsert, "pol-3", "os >= 10"),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-2", null),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-3", null) // Older than 502!
+            new TraceSpanRecord(traceId, "span-1", DurationMs: 12, IsError: false),
+            new TraceSpanRecord(traceId, "span-2", DurationMs: 8, IsError: false)
         ];
+        Assert.IsFalse(sampler.ShouldRetainTrace(healthyFastTrace));
 
-        StampDataPlaneCache stampCache = new StampDataPlaneCache();
-        stampCache.HydrateAndApplyDeltas(baseline, deltas);
+        TraceSpanRecord[] downstreamErrorTrace =
+        [
+            new TraceSpanRecord(traceId, "span-1", DurationMs: 15, IsError: false),
+            new TraceSpanRecord(traceId, "span-2", DurationMs: 4, IsError: true)
+        ];
+        Assert.IsTrue(sampler.ShouldRetainTrace(downstreamErrorTrace));
 
-        Assert.AreEqual(502L, stampCache.CurrentCatalogVersion);
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-1", out PolicyRule? p1) && p1 is not null && p1.CompiledExpression == "sku == 'pro'");
-        Assert.IsFalse(stampCache.TryGetPolicy("pol-2", out _));
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-3", out PolicyRule? p3) && p3 is not null && p3.Version == 502);
+        TraceSpanRecord[] tailLatencyTrace =
+        [
+            new TraceSpanRecord(traceId, "span-1", DurationMs: 245, IsError: false),
+            new TraceSpanRecord(traceId, "span-2", DurationMs: 190, IsError: false)
+        ];
+        Assert.IsTrue(sampler.ShouldRetainTrace(tailLatencyTrace));
     }
 
     [TestMethod]
-    public void Shuffle_sharding_allocates_distinct_endpoints_and_reduces_full_overlap_combinatorially()
+    public void Multi_window_slo_burn_rate_alerts_during_active_outage_and_clears_promptly_after_recovery()
     {
-        long virtualShardCombinations = ShuffleShardAllocator.CountVirtualShardCombinations(totalNodes: 100, endpointsPerTenant: 4);
-        Assert.AreEqual(3_921_225L, virtualShardCombinations);
+        const double slo = 0.999; // 0.1% monthly error budget
 
-        int[] shardA = ShuffleShardAllocator.AssignEndpoints("tenant-alpha", totalNodes: 100, endpointsPerTenant: 4);
-        int[] shardB = ShuffleShardAllocator.AssignEndpoints("tenant-bravo", totalNodes: 100, endpointsPerTenant: 4);
+        // Active 5% error outage across both 1h (e.g., 6m into spike -> 0.5% 1h avg = 5x, or sustained 2% 1h avg = 20x) and 5m (5% = 50x)
+        (bool pageDuringOutage, double longBurnActive, double shortBurnActive) =
+            SloBurnRateEvaluator.EvaluateMultiWindowPage(
+                sloTarget: slo,
+                longWindowErrors: 2_000,
+                longWindowTotal: 100_000,
+                shortWindowErrors: 500,
+                shortWindowTotal: 10_000,
+                burnRateThreshold: 14.4);
 
-        Assert.HasCount(4, shardA.Distinct().ToArray());
-        Assert.HasCount(4, shardB.Distinct().ToArray());
-        CollectionAssert.AreNotEqual(shardA, shardB);
+        Assert.IsTrue(pageDuringOutage);
+        Assert.AreEqual(20.0, longBurnActive, delta: 0.001);
+        Assert.AreEqual(50.0, shortBurnActive, delta: 0.001);
+
+        // 10 minutes after rollback: 1h window still holds the historical 2,000 errors (20x burn),
+        // but 5m confirmation window has 0 errors (0x burn) -> alert stops paging immediately!
+        (bool pageAfterRecovery, double longBurnRecovered, double shortBurnRecovered) =
+            SloBurnRateEvaluator.EvaluateMultiWindowPage(
+                sloTarget: slo,
+                longWindowErrors: 2_000,
+                longWindowTotal: 100_000,
+                shortWindowErrors: 0,
+                shortWindowTotal: 10_000,
+                burnRateThreshold: 14.4);
+
+        Assert.IsFalse(pageAfterRecovery);
+        Assert.AreEqual(20.0, longBurnRecovered, delta: 0.001);
+        Assert.AreEqual(0.0, shortBurnRecovered, delta: 0.001);
     }
 }
 
-file enum DeltaOperation : byte
+file readonly record struct TraceSpanRecord(
+    string TraceId,
+    string SpanId,
+    int DurationMs,
+    bool IsError);
+
+file sealed class TailBasedTraceSampler
 {
-    Upsert = 1,
-    Delete = 2
-}
+    private readonly int _slowLatencyThresholdMs;
+    private readonly uint _baselineSampleCeiling;
 
-file sealed record PolicyRule(string PolicyId, long Version, string CompiledExpression);
-
-file sealed record PolicySnapshot(long SnapshotVersion, IReadOnlyList<PolicyRule> Rules);
-
-file sealed record PolicyDeltaEvent(
-    long SequenceVersion,
-    DeltaOperation Operation,
-    string PolicyId,
-    string? CompiledExpression);
-
-file sealed class StampDataPlaneCache
-{
-    private Dictionary<string, PolicyRule> _activeRules = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
-
-    public long CurrentCatalogVersion { get; private set; }
-
-    public bool TryGetPolicy(string policyId, out PolicyRule? rule)
+    public TailBasedTraceSampler(int slowLatencyThresholdMs, double baselineSampleProbability)
     {
-        return _activeRules.TryGetValue(policyId, out rule);
+        _slowLatencyThresholdMs = slowLatencyThresholdMs;
+        _baselineSampleCeiling = (uint)(baselineSampleProbability * uint.MaxValue);
     }
 
-    public void HydrateAndApplyDeltas(PolicySnapshot baselineSnapshot, IEnumerable<PolicyDeltaEvent> deltaQueue)
+    public static int SelectCollectorNode(string traceId, int collectorCount)
     {
-        Dictionary<string, PolicyRule> state = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
-        long highestVersion = baselineSnapshot.SnapshotVersion;
+        uint hash = HashTraceId(traceId);
+        return (int)(hash % (uint)collectorCount);
+    }
 
-        foreach (PolicyRule rule in baselineSnapshot.Rules)
+    public bool ShouldRetainTrace(ReadOnlySpan<TraceSpanRecord> completedTraceSpans)
+    {
+        if (completedTraceSpans.IsEmpty)
         {
-            state[rule.PolicyId] = rule;
-            if (rule.Version > highestVersion)
+            return false;
+        }
+
+        foreach (TraceSpanRecord span in completedTraceSpans)
+        {
+            if (span.IsError || span.DurationMs >= _slowLatencyThresholdMs)
             {
-                highestVersion = rule.Version;
+                return true;
             }
         }
 
-        foreach (PolicyDeltaEvent delta in deltaQueue.OrderBy(static d => d.SequenceVersion))
+        uint hash = HashTraceId(completedTraceSpans[0].TraceId);
+        return hash < _baselineSampleCeiling;
+    }
+
+    private static uint HashTraceId(string traceId)
+    {
+        uint h = 2166136261u;
+        foreach (char c in traceId)
         {
-            if (delta.SequenceVersion <= baselineSnapshot.SnapshotVersion)
-            {
-                continue;
-            }
-
-            if (state.TryGetValue(delta.PolicyId, out PolicyRule? existing) &&
-                existing.Version >= delta.SequenceVersion)
-            {
-                continue;
-            }
-
-            if (delta.Operation == DeltaOperation.Delete)
-            {
-                state.Remove(delta.PolicyId);
-            }
-            else if (delta.Operation == DeltaOperation.Upsert && delta.CompiledExpression is not null)
-            {
-                state[delta.PolicyId] = new PolicyRule(delta.PolicyId, delta.SequenceVersion, delta.CompiledExpression);
-            }
-
-            if (delta.SequenceVersion > highestVersion)
-            {
-                highestVersion = delta.SequenceVersion;
-            }
+            h ^= c;
+            h *= 16777619u;
         }
 
-        _activeRules = state;
-        CurrentCatalogVersion = highestVersion;
+        return h;
     }
 }
 
-file static class ShuffleShardAllocator
+file static class SloBurnRateEvaluator
 {
-    public static long CountVirtualShardCombinations(int totalNodes, int endpointsPerTenant)
+    public static (bool ShouldPage, double LongBurnRate, double ShortBurnRate) EvaluateMultiWindowPage(
+        double sloTarget,
+        long longWindowErrors,
+        long longWindowTotal,
+        long shortWindowErrors,
+        long shortWindowTotal,
+        double burnRateThreshold = 14.4)
     {
-        long result = 1;
-        for (int i = 1; i <= endpointsPerTenant; i++)
-        {
-            result = result * (totalNodes - i + 1) / i;
-        }
+        double errorBudget = 1.0 - sloTarget;
+        double longErrorRatio = longWindowTotal == 0 ? 0.0 : (double)longWindowErrors / longWindowTotal;
+        double shortErrorRatio = shortWindowTotal == 0 ? 0.0 : (double)shortWindowErrors / shortWindowTotal;
 
-        return result;
-    }
+        double longBurn = longErrorRatio / errorBudget;
+        double shortBurn = shortErrorRatio / errorBudget;
 
-    public static int[] AssignEndpoints(string tenantId, int totalNodes, int endpointsPerTenant)
-    {
-        List<int> assigned = new List<int>(endpointsPerTenant);
-        uint salt = 0;
-
-        while (assigned.Count < endpointsPerTenant)
-        {
-            uint h = 2166136261u ^ salt;
-            foreach (char c in tenantId)
-            {
-                h ^= c;
-                h *= 16777619u;
-            }
-
-            int candidate = (int)(h % (uint)totalNodes);
-            if (!assigned.Contains(candidate))
-            {
-                assigned.Add(candidate);
-            }
-
-            salt += 0x9E3779B9u;
-        }
-
-        assigned.Sort();
-        return assigned.ToArray();
+        bool shouldPage = longBurn >= burnRateThreshold && shortBurn >= burnRateThreshold;
+        return (shouldPage, longBurn, shortBurn);
     }
 }

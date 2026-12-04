@@ -1,11 +1,11 @@
-# 15: Distributed File Systems and Coordination: GFS, HDFS, and Chubby
+# 17: Distributed File Systems and Coordination: GFS, HDFS, and Chubby
 
 Every concept we built from first principles in Parts I through III; write-ahead logs, checksums, heartbeats, leases, fencing tokens, Paxos consensus, and separating control flow from data flow; was forged in the early 2000s to solve a concrete problem: **how do you store petabytes of files across thousands of cheap commodity servers that fail every single day, without losing data or bottlenecking on a single coordinator?**
 Two papers published by Google in 2003 and 2006 changed the trajectory of distributed systems engineering: Sanjay Ghemawat, Howard Gobioff, and Shun-Tak Leung's **The Google File System (GFS)**[^gfs-2003] (along with its open-source descendant, the **Hadoop Distributed File System, HDFS**[^hdfs-2010]) and Mike Burrows's **The Chubby Lock Service for Loosely-Coupled Distributed Systems**[^chubby-2006] (along with its open-source descendant, **Apache ZooKeeper**[^zookeeper-2010]).
 Together, GFS and Chubby established the canonical cloud storage pattern: **pair a small, strongly consistent Paxos/Raft coordination cell (for leader election, configuration, and coarse-grained leases) with a massively scalable data plane that separates metadata control traffic from bulk byte streaming.**
 This module dissects GFS, HDFS, and Chubby from their primary papers, showing both why their designs succeeded and which trade-offs forced later architectural evolutions.
 
-> **Prerequisite:** [Module 03: Replication, Quorums, and Anti-Entropy](./03-replication-quorums-and-anti-entropy.md), [Module 04: Consensus, Leases, and Split-Brain](./04-consensus-leases-and-split-brain.md), and [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md).
+> **Prerequisite:** [Module 04: Replication, Quorums, and Anti-Entropy](./04-replication-quorums-and-anti-entropy.md), [Module 05: Consensus, Leases, and Split-Brain](./05-consensus-leases-and-split-brain.md), and [Module 07: Write-Ahead Logs and Storage Engines](./07-write-ahead-logs-and-storage-engines.md).
 
 ---
 
@@ -23,8 +23,8 @@ GFS (and subsequently HDFS) threw out POSIX compatibility and started from four 
 
 Before diving into chunk mechanics, it helps to place all three systems accurately in the CAP design space right up front:
 - **Chubby and ZooKeeper are strictly linearizable (`CP`)**: A 5-node Paxos/Zab cell elects a single master and rejects operations on any minority partition rather than serving stale locks or split-brain configuration.
-- **GFS and HDFS have a `CP` metadata plane and `Write-All` replica durability, not `AP` availability**: Unlike masterless `AP` rings (Module 16), a GFS Master or HDFS NameNode is a single authoritative coordinator (elected via Chubby/ZooKeeper), and a chunk write only succeeds when **all replicas** in the pipeline acknowledge it (`Write-All / Read-Any`). If the Master is unreachable or a write pipeline fails to reach all assigned replicas, the client cannot simply write to an arbitrary surrogate node without Master involvement.
-- **Original GFS (2003) has relaxed data-plane consistency, whereas HDFS and BigTable are strictly `CP`**: When a write or concurrent `Record Append` fails on one GFS secondary replica, the client retries the mutation, which can leave chunk replicas with **padded holes or duplicate records at different byte offsets** (*at-least-once, relaxed consistency*). **HDFS** eliminated this divergence by enforcing strict **Single-Writer, Write-Once-Read-Many (WORM)** so all replicas of a closed block are byte-identical (`CP`). Similarly, **BigTable** (Module 16) achieves strict single-row `CP` over GFS by having a single Chubby-leased Tablet Server write immutable, single-writer **SSTable** files to GFS.
+- **GFS and HDFS have a `CP` metadata plane and `Write-All` replica durability, not `AP` availability**: Unlike masterless `AP` rings (Module 18), a GFS Master or HDFS NameNode is a single authoritative coordinator (elected via Chubby/ZooKeeper), and a chunk write only succeeds when **all replicas** in the pipeline acknowledge it (`Write-All / Read-Any`). If the Master is unreachable or a write pipeline fails to reach all assigned replicas, the client cannot simply write to an arbitrary surrogate node without Master involvement.
+- **Original GFS (2003) has relaxed data-plane consistency, whereas HDFS and BigTable are strictly `CP`**: When a write or concurrent `Record Append` fails on one GFS secondary replica, the client retries the mutation, which can leave chunk replicas with **padded holes or duplicate records at different byte offsets** (*at-least-once, relaxed consistency*). **HDFS** eliminated this divergence by enforcing strict **Single-Writer, Write-Once-Read-Many (WORM)** so all replicas of a closed block are byte-identical (`CP`). Similarly, **BigTable** (Module 18) achieves strict single-row `CP` over GFS by having a single Chubby-leased Tablet Server write immutable, single-writer **SSTable** files to GFS.
 
 To exploit those assumptions with the simplest possible control plane, a GFS cluster (and an HDFS cluster) consists of three components[^gfs-2003][^hdfs-2010]:
 
@@ -73,7 +73,7 @@ Now look at the flip side, which is a classic Principal design review question (
 Suppose a team naively stores **100 million individual 1 KB JSON files** directly in GFS or HDFS (`100 GB` of actual data; less than one laptop SSD!).
 Even though a 1 KB file only uses 1 KB of disk space on the ChunkServer (because chunks are stored as lazy Linux files that allocate blocks on demand), **every single file and its chunk still consumes ~150 bytes of metadata in Master/NameNode RAM** (`100,000,000 * 150 B ~ 15 GB` of heap objects) and forces the Client to make a separate metadata RPC to the Master for every 1 KB read!
 The NameNode runs out of RAM and GC-thrashes to death while the cluster's disks are 99.9% empty.
-Whenever you have millions of small objects on top of GFS/HDFS, you **must pack them into large container files**; which is the exact reason Google built **SSTables and BigTable** (Module 16) on top of GFS!
+Whenever you have millions of small objects on top of GFS/HDFS, you **must pack them into large container files**; which is the exact reason Google built **SSTables and BigTable** (Module 18) on top of GFS!
 Instead of creating one GFS file per small record, an LSM engine buffers small records in memory (`MemTable`, sorted by key, backed by a single sequential write-ahead log on GFS) and flushes them sequentially into a **single large, multi-chunk immutable SSTable file** with a block index at the tail.
 That way, the GFS Master only tracks a handful of huge SSTable files in RAM, while clients use the SSTable's internal index to read individual small records in a single offset read.
 
@@ -107,7 +107,7 @@ Write / Record Append Flow in GFS:
 
 Examine the two mechanisms that make this fast and safe:
 - **Network-Topology-Aware Pipelined Data Push**: Notice that in Step 3, the Client does **not** fan out three separate copies of a 10 MB write over its own outbound NIC (which would divide client egress bandwidth by 3), nor does the Primary act as a star bottleneck. Instead, the Client pushes the stream once to the closest replica, which immediately pipelines the incoming TCP stream to the next closest replica in the rack before the full payload has even finished arriving.
-- **Primary-Chunk Lease Mutation Ordering**: To ensure that concurrent writes to the same chunk are applied in the **exact same byte order** on all 3 replicas without asking the central Master to sequence every write, the Master grants a **60-second chunk lease** (Module 04) to one replica, called the **Primary**. The Primary alone assigns the serial order for all mutations to that chunk during its lease.
+- **Primary-Chunk Lease Mutation Ordering**: To ensure that concurrent writes to the same chunk are applied in the **exact same byte order** on all 3 replicas without asking the central Master to sequence every write, the Master grants a **60-second chunk lease** (Module 05) to one replica, called the **Primary**. The Primary alone assigns the serial order for all mutations to that chunk during its lease.
 
 ### Concurrent Appends in GFS vs Single-Writer WORM in HDFS
 
@@ -130,7 +130,7 @@ Burrows opens the Chubby paper with a crucial architectural distinction[^chubby-
 
 ### Chubby Architecture: Paxos Cell, Ephemeral Nodes, and Event Watches
 
-A **Chubby cell** consists of **5 replicas** that use **Paxos** (Module 04) to elect a single **Chubby Master** (backed by a replicated write-ahead database log) and maintain a small, in-memory **UNIX-like file system tree** of tiny files and directories (for example, `/ls/heb/bigtable/master` or `/ls/heb/bigtable/servers/tablet-server-42`)[^chubby-2006]:
+A **Chubby cell** consists of **5 replicas** that use **Paxos** (Module 05) to elect a single **Chubby Master** (backed by a replicated write-ahead database log) and maintain a small, in-memory **UNIX-like file system tree** of tiny files and directories (for example, `/ls/heb/bigtable/master` or `/ls/heb/bigtable/servers/tablet-server-42`)[^chubby-2006]:
 - **Every node/file can act as a reader-writer lock** and hold small configuration metadata (such as the IP/port of the current leader).
 - **Ephemeral Files/Nodes**: When a Tablet Server boots up, it opens a Chubby session and creates an **ephemeral file** `/ls/heb/bigtable/servers/ts-42` locked in exclusive mode. As long as the Tablet Server's Chubby session stays alive via periodic `KeepAlive` leases, the file exists; if the Tablet Server crashes and its lease expires, Chubby automatically unlocks and deletes the ephemeral file, triggering an **Event Watch** notification to the BigTable Master!
 - **Avoiding the Herd Effect on Lock Acquisition**: Look at the classic Chubby lock acquisition loop from the wiki notes:
@@ -149,7 +149,7 @@ A **Chubby cell** consists of **5 replicas** that use **Paxos** (Module 04) to e
 Because thousands of clients read small configuration files from a 5-node Chubby cell, Chubby relies on **lease-backed client-side caching**[^chubby-2006]:
 - Clients cache file contents and lock status in memory under a time-bounded lease maintained via long-polled `KeepAlive` calls.
 - Whenever a writer updates a file, the Chubby Master **blocks the write** until it invalidates the cached copies on every client holding a lease (or waits for their leases to expire), providing **linearizable reads directly from local client RAM**.
-- Finally, because locks are advisory, Chubby issues a **Sequencer** (a string containing a 64-bit monotonic **fencing token**, Module 04) that lock holders pass to downstream storage servers so zombie leaders wake-ups are rejected!
+- Finally, because locks are advisory, Chubby issues a **Sequencer** (a string containing a 64-bit monotonic **fencing token**, Module 05) that lock holders pass to downstream storage servers so zombie leaders wake-ups are rejected!
 
 ---
 
@@ -167,7 +167,7 @@ In **Atlas**, the architecture of the **Firmware Archive and Rollout Coordinatio
 GFS ordered concurrent chunk writes via **60-second Primary-Chunk Leases** and offered high-throughput **Atomic Record Append** with at-least-once relaxed consistency, whereas HDFS simplified the model to strict **Single-Writer WORM** consistency.
 Complementing the bulk file system, **Chubby** (and **ZooKeeper**) provides a **5-node Paxos/Zab linearizable coordination service** for **coarse-grained locking**, leader election via **ephemeral nodes**, **watch notifications**, **KeepAlive long-polling with Jeopardy failover tolerance**, and **Sequencer fencing tokens**.
 
-To test your understanding before moving to Module 16, consider this changed case: suppose an engineer designing a new microservice decides to store every customer's real-time shopping cart (updated 5,000 times per second across the fleet) as a file inside **Chubby / ZooKeeper / etcd** *"because Chubby is strongly consistent and already replicated via Paxos."*
+To test your understanding before moving to Module 18, consider this changed case: suppose an engineer designing a new microservice decides to store every customer's real-time shopping cart (updated 5,000 times per second across the fleet) as a file inside **Chubby / ZooKeeper / etcd** *"because Chubby is strongly consistent and already replicated via Paxos."*
 Using Burrows's distinction between **coarse-grained** and **fine-grained** state and the mechanics of **Chubby's single-Master Paxos cell and lease-invalidation broadcasts**, explain **two concrete reasons** why using a coordination lock service as a high-write-throughput transactional database will bring down the coordination cell for the entire datacenter.
 If that boundary is not crystal clear, revisit **Section 4** before continuing.
 

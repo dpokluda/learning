@@ -1,11 +1,11 @@
-# 04: Consensus, Leases, and Split-Brain
+# 05: Consensus, Leases, and Split-Brain
 
-In Module 03 we saw that leader-follower replication simplifies write serialization because a single leader orders all mutations, and we saw that leaderless quorums (`R + W > N`) fail to guarantee linearizability when concurrent writes or partial failures occur.
+In Module 04 we saw that leader-follower replication simplifies write serialization because a single leader orders all mutations, and we saw that leaderless quorums (`R + W > N`) fail to guarantee linearizability when concurrent writes or partial failures occur.
 That leaves the hardest question in distributed systems sitting right in the middle of the room: **when the leader stops responding, how does the cluster elect a new leader and agree on the exact sequence of committed operations without ending up with two active leaders corrupting the database?**
 This problem is **distributed consensus**, and failing to solve it produces **split-brain**: two nodes simultaneously believing they are the sole authority and issuing conflicting writes.
 In this module we walk through the mechanics of Single-Decree Paxos, Multi-Paxos, and Raft, examine how heartbeats and failure detectors trigger leadership transitions, and prove why time-bounded leases must be paired with monotonically increasing **fencing tokens** enforced by the storage layer to defeat zombie leaders.
 
-> **Prerequisite:** [Module 01](./01-distributed-systems-models-and-failure-modes.md), [Module 02](./02-time-clocks-and-ordering-of-events.md), and [Module 03](./03-replication-quorums-and-anti-entropy.md).
+> **Prerequisite:** [Module 01](./01-distributed-systems-models-and-failure-modes.md), [Module 03](./03-time-clocks-and-ordering-of-events.md), and [Module 04](./04-replication-quorums-and-anti-entropy.md).
 
 ---
 
@@ -225,7 +225,7 @@ Consensus protocols get a fault-tolerant group of $2f + 1$ nodes to agree on a s
 - **Raft (`terms + up-to-date voter rule`)**: Divides time into monotonic `terms`, elects a leader after a randomized timeout only if its log is at least as up-to-date as a majority of voters, and replicates writes to a majority in `1 RTT`.
 - **Leases + Monotonic Fencing Tokens**: Because a time-bounded lease can expire while a paused leader is frozen in a GC pause before its write hits the network, every write to downstream storage must carry a monotonically increasing **fencing token** (`term` / `epoch`) that the storage server validates (`token >= maxSeenToken`).
 
-Before moving to Module 05, test your understanding on this changed case: suppose a developer implements a distributed lock using a single Redis node (`SET resource_name my_random_value NX PX 10000`) so the lock automatically expires after 10 seconds, and the worker deletes the key when done if `my_random_value` still matches.
+Before moving to Module 06, test your understanding on this changed case: suppose a developer implements a distributed lock using a single Redis node (`SET resource_name my_random_value NX PX 10000`) so the lock automatically expires after 10 seconds, and the worker deletes the key when done if `my_random_value` still matches.
 Does this Redis lock protect the downstream database from split-brain corruption if Worker 1 experiences a 12-second GC pause right before executing its SQL `UPDATE`?
 What specific field would you need to add both to the lock service and to the SQL `UPDATE ... WHERE` clause to make it safe?
 If you cannot write down that exact condition, revisit **Section 5** before continuing.

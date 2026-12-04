@@ -1,11 +1,11 @@
-# 08: Data Partitioning and Hashing Schemes
+# 09: Data Partitioning and Hashing Schemes
 
-Replication (Module 03) gives you fault tolerance and read scaling, but if every replica must hold 100% of your dataset, your total storage capacity and total write throughput are still capped by what a single machine can hold and write.
+Replication (Module 04) gives you fault tolerance and read scaling, but if every replica must hold 100% of your dataset, your total storage capacity and total write throughput are still capped by what a single machine can hold and write.
 When a dataset grows to tens of terabytes or write throughput climbs into hundreds of thousands of mutations per second, you must break the database into smaller subsets called **partitions** (or **shards**) and distribute them across multiple independent machines[^ddia-ch6].
 The goal of partitioning is simple to state and hard to execute: **spread both data volume and read/write request load evenly across $N$ servers so that single-key operations touch only one server, range queries touch as few servers as possible, and adding or removing a server moves only the minimum mathematical fraction ($1/N$) of existing data.**
 This module covers horizontal, vertical, and directory-based partitioning, hot-key (celebrity-key) mitigation, **Consistent Hashing with Virtual Nodes**, and **Rendezvous Hashing (Highest Random Weight, HRW)**.
 
-> **Prerequisite:** [Module 03: Replication, Quorums, and Anti-Entropy](./03-replication-quorums-and-anti-entropy.md) and [Module 07: Indexes and Data Modeling: SQL vs NoSQL](./07-indexes-and-data-modeling-sql-vs-nosql.md).
+> **Prerequisite:** [Module 04: Replication, Quorums, and Anti-Entropy](./04-replication-quorums-and-anti-entropy.md) and [Module 08: Indexes and Data Modeling: SQL vs NoSQL](./08-indexes-and-data-modeling-sql-vs-nosql.md).
 
 ---
 
@@ -42,7 +42,7 @@ When a single key $K_{\text{hot}}$ exceeds the write or read capacity of one phy
 1. Append a random (or round-robin / device-hashed) numeric suffix from `0` to $S - 1$ (say $S = 16$, producing `K_hot#00`, `K_hot#01`, ..., `K_hot#15`).
 2. Because the salted strings are distinct keys, the hash function spreads those 16 sub-keys across 16 different shards, multiplying write throughput by $16\times$!
 3. The trade-off is paid on the **read path**: to read the total state of `K_hot`, the reader must issue a parallel 16-way scatter-gather read across `K_hot#00 .. K_hot#15` and merge the results.
-To avoid paying that 16-way read penalty on the 99.9% of small keys that are *not* hot, sophisticated platforms maintain an adaptive **Hot-Key Registry** (often driven by a Count-Min Sketch from Module 09) and apply salting *only* to keys flagged as hot!
+To avoid paying that 16-way read penalty on the 99.9% of small keys that are *not* hot, sophisticated platforms maintain an adaptive **Hot-Key Registry** (often driven by a Count-Min Sketch from Module 10) and apply salting *only* to keys flagged as hot!
 
 ---
 
@@ -149,7 +149,7 @@ Even with hashing, a single viral or mega-tenant key creates a **hotspot** that 
 To prevent adding or removing a node from remapping $(N-1)/N$ of all keys (`hash(k) % N`), **Consistent Hashing** places nodes and keys on a sorted ring for $O(\log M)$ binary search lookup and uses **Virtual Nodes (Vnodes)** to eliminate load variance and spread failover load.
 Alternatively, **Rendezvous (HRW) Hashing** computes $\arg\max_{n} \text{Hash}(n \parallel k)$ in $O(N)$ time with zero ring state, delivering exact $1/N$ minimal disruption and effortless top-$R$ replica selection.
 
-To test yourself before moving to Module 09, consider this changed case: suppose you have a Consistent Hash Ring with 4 physical nodes (`A, B, C, D`), each given $V = 100$ virtual nodes (400 tokens total on the ring), and replication factor $R = 3$.
+To test yourself before moving to Module 10, consider this changed case: suppose you have a Consistent Hash Ring with 4 physical nodes (`A, B, C, D`), each given $V = 100$ virtual nodes (400 tokens total on the ring), and replication factor $R = 3$.
 When you hash a key `K` and walk clockwise from `Hash(K)` to pick the first 3 tokens on the ring, why is it mathematically possible for two of those three tokens to belong to the **same physical node `A`**, and what specific rule must your ring coordinator enforce while walking clockwise so that `K` actually survives the failure of any 2 physical machines?
 Compare that with how **Rendezvous Hashing** selects 3 replicas.
 If the difference is not immediately clear, review **Section 3** and **Section 4**.

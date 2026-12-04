@@ -1,36 +1,38 @@
-# Answer Book: Sections 01 to 26
+# Answer Book: Sections 01 to 28
 
 > **Spoilers ahead.** Everything in this file is a complete worked answer.
 > Attempt the Part A written questionnaire and the Part B C# coding exercise in [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) from memory first before opening this file.
-> Every Part B C# solution in this book is the exact, compile-verified code in [`PrincipalEngineerDrills/`](./PrincipalEngineerDrills/) (`61` passing unit tests, zero warnings).
+> Every Part B C# solution in this book is the exact, compile-verified code in [`PrincipalEngineerDrills/`](./PrincipalEngineerDrills/) (`65` passing unit tests, zero warnings).
 
 **Jump to Section:**
 [01](#section-01-distributed-systems-models-and-failure-modes) ·
-[02](#section-02-time-clocks-and-ordering-of-events) ·
-[03](#section-03-replication-quorums-and-anti-entropy) ·
-[04](#section-04-consensus-leases-and-split-brain) ·
-[05](#section-05-consistency-and-transaction-isolation-models) ·
-[06](#section-06-write-ahead-logs-and-storage-engines) ·
-[07](#section-07-indexes-and-data-modeling-sql-vs-nosql) ·
-[08](#section-08-data-partitioning-and-hashing-schemes) ·
-[09](#section-09-probabilistic-data-structures-at-scale) ·
-[10](#section-10-networking-proxies-and-realtime-protocols) ·
-[11](#section-11-caching-architectures-and-failure-modes) ·
-[12](#section-12-rate-limiting-throttling-and-resiliency) ·
-[13](#section-13-microservices-messaging-and-event-driven-architecture) ·
-[14](#section-14-domain-driven-design-and-software-architecture-patterns) ·
-[15](#section-15-distributed-file-systems-and-coordination-gfs-hdfs-chubby) ·
-[16](#section-16-wide-column-and-dynamo-family-stores-bigtable-dynamo-cassandra) ·
-[17](#section-17-distributed-streaming-and-log-centric-systems-kafka) ·
-[18](#section-18-capacity-planning-and-asymptotic-analysis) ·
-[19](#section-19-trees-tries-and-spatial-indexing) ·
-[20](#section-20-hash-tables-heaps-and-graphs) ·
-[21](#section-21-dynamic-programming-greedy-and-coding-patterns) ·
-[22](#section-22-control-plane-vs-data-plane-and-cell-architectures) ·
-[23](#section-23-multi-tenant-isolation-and-noisy-neighbor-economics) ·
-[24](#section-24-production-ai-and-agentic-engineering-systems) ·
-[25](#section-25-system-design-methodology-and-architecture-reviews) ·
-[26](#section-26-principal-leadership-and-behavioral-execution)
+[02](#section-02-capacity-planning-and-asymptotic-analysis) ·
+[03](#section-03-time-clocks-and-ordering-of-events) ·
+[04](#section-04-replication-quorums-and-anti-entropy) ·
+[05](#section-05-consensus-leases-and-split-brain) ·
+[06](#section-06-consistency-and-transaction-isolation-models) ·
+[07](#section-07-write-ahead-logs-and-storage-engines) ·
+[08](#section-08-indexes-and-data-modeling-sql-vs-nosql) ·
+[09](#section-09-data-partitioning-and-hashing-schemes) ·
+[10](#section-10-probabilistic-data-structures-at-scale) ·
+[11](#section-11-networking-proxies-and-real-time-protocols) ·
+[12](#section-12-distributed-identity-authorization-and-cryptography) ·
+[13](#section-13-caching-architectures-and-failure-modes) ·
+[14](#section-14-rate-limiting-throttling-and-resiliency) ·
+[15](#section-15-microservices-messaging-and-event-driven-architecture) ·
+[16](#section-16-domain-driven-design-and-software-architecture-patterns) ·
+[17](#section-17-distributed-file-systems-and-coordination-gfs-hdfs-and-chubby) ·
+[18](#section-18-wide-column-and-dynamo-family-stores-bigtable-dynamo-and-cassandra) ·
+[19](#section-19-distributed-streaming-and-log-centric-systems-kafka) ·
+[20](#section-20-control-plane-vs-data-plane-and-cell-based-architectures) ·
+[21](#section-21-multi-tenant-isolation-and-noisy-neighbor-economics) ·
+[22](#section-22-observability-distributed-tracing-and-slo-engineering) ·
+[23](#section-23-production-ai-and-agentic-engineering-systems) ·
+[24](#section-24-trees-tries-and-spatial-indexing) ·
+[25](#section-25-hash-tables-heaps-and-graphs) ·
+[26](#section-26-dynamic-programming-greedy-algorithms-and-coding-patterns) ·
+[27](#section-27-system-design-methodology-and-architecture-reviews) ·
+[28](#section-28-principal-leadership-and-behavioral-execution)
 
 ---
 
@@ -175,7 +177,66 @@ file static class TailLatencyCalculator
 
 ---
 
-## Section 02: Time, Clocks, and Ordering of Events
+## Section 02: Capacity Planning and Asymptotic Analysis
+
+### Part A: Worked Questionnaire Answers
+
+1. **Worst-case, average-case, amortized complexity, and cache locality.** Appending to a `List<T>` has $O(N)$ **worst-case** time when the backing array doubles, but **$O(1)$ amortized time** averaged across $N$ appends. On real CPUs, an $O(N)$ scan over a contiguous array stays in L1/L2 cache (`0.5–7 ns`), often beating $O(\log N)$ pointer-chasing across heap-allocated BST nodes that suffer `100 ns` RAM cache misses on every hop.
+2. **Hardware Latency Hierarchy.** L1 cache = `0.5 ns`; L2 cache = `7 ns`; Main RAM = `100 ns`; Compress 1 KB (`LZ4`) = `3 us`; NVMe 4 KB random read = `50 us`; Intra-datacenter RTT = `500 us (0.5 ms)`; HDD seek = `10 ms`; Cross-continent RTT (`US <-> EU`) = `150 ms`.
+3. **Time conversions.** $1\text{ day} = 86{,}400\text{ s} \approx 10^5\text{ s}$; $1\text{ year} \approx 3 \times 10^7\text{ s}$; $3\text{ years} \approx 1{,}000\text{ days} \approx 10^8\text{ s}$. Therefore, `500 million requests/day` is $\frac{5 \times 10^8}{10^5} = \mathbf{5{,}000\text{ RPS}}$ average.
+4. **Little's Law ($L = \lambda W$).** At $\lambda = 10{,}000\text{ RPS}$ and $W = 0.01\text{ s}$ (`10 ms`), average concurrency is $L = 10{,}000 \times 0.01 = \mathbf{100\text{ in-flight requests}}$. When downstream latency degrades to $W = 0.5\text{ s}$ (`500 ms`), required concurrency jumps $50\times$ to $L = 10{,}000 \times 0.5 = \mathbf{5{,}000\text{ in-flight connections/threads}}$.
+5. **Server sizing with 33% headroom ($\text{Safe RPS} \approx 30{,}000 / T_{\text{ms}}$).** At $T = 150\text{ ms}$, one server safely handles $\frac{30{,}000}{150} = 200\text{ RPS}$. To serve a peak of `6,000 RPS`, you need $\frac{6{,}000}{200} = \mathbf{30\text{ servers}}$.
+6. **3-Year Storage and Shard Sizing.** `5,000 writes/sec * 4 KB/write` = `20 MB/sec` ($\approx 2\text{ TB/day}$). Over 3 years ($10^8\text{ s}$), raw volume is $20\text{ MB/s} \times 10^8\text{ s} = \mathbf{2\text{ PB raw}}$. With $N = 3$ replication, total physical storage is $\mathbf{6\text{ PB}}$, requiring **2,000 logical shards of `1 TB` raw each** (`6,000` 1 TB replica slices).
+
+### Part B: Worked C# Solution (`Chapter02.cs`)
+
+```csharp
+namespace PrincipalEngineerDrills;
+
+[TestClass]
+public sealed class Chapter02
+{
+    [TestMethod]
+    public void Littles_law_and_headroom_formulas_size_concurrency_servers_and_multi_year_storage()
+    {
+        double inFlight = CapacityMath.ComputeLittlesLawInFlight(arrivalRateRps: 5_000, latencySeconds: 0.020);
+        Assert.AreEqual(100.0, inFlight, 0.001);
+
+        int servers = CapacityMath.ComputeRequiredServers(targetPeakRps: 1_500, processingTimeMs: 200.0);
+        Assert.AreEqual(10, servers);
+
+        long totalBytes = CapacityMath.ComputeThreeYearReplicatedStorageBytes(
+            writesPerSecond: 2_000,
+            bytesPerWrite: 2_000,
+            replicationFactor: 3);
+        Assert.AreEqual(1_200_000_000_000_000L, totalBytes);
+    }
+}
+
+file static class CapacityMath
+{
+    public static double ComputeLittlesLawInFlight(double arrivalRateRps, double latencySeconds)
+    {
+        return arrivalRateRps * latencySeconds;
+    }
+
+    public static int ComputeRequiredServers(double targetPeakRps, double processingTimeMs)
+    {
+        double safeRpsPerServer = 30_000.0 / processingTimeMs;
+        return (int)Math.Ceiling(targetPeakRps / safeRpsPerServer);
+    }
+
+    public static long ComputeThreeYearReplicatedStorageBytes(long writesPerSecond, long bytesPerWrite, int replicationFactor)
+    {
+        const long ThreeYearsSecondsApprox = 100_000_000L;
+        return writesPerSecond * bytesPerWrite * ThreeYearsSecondsApprox * replicationFactor;
+    }
+}
+```
+
+---
+
+## Section 03: Time, Clocks, and Ordering of Events
 
 ### Part A: Worked Questionnaire Answers
 
@@ -186,13 +247,13 @@ file static class TailLatencyCalculator
 5. **Hybrid Logical Clocks (HLC).** Vector clocks grow in size as $O(N)$ with the number of nodes and carry no relationship to UTC wall-clock time. An HLC maintains a fixed-size tuple `(pt, l, nodeId)` where `pt = max(localWallClock, lastPt, msg.pt)` tracks the highest physical time seen, and the logical counter `l` increments whenever `pt` does not advance (such as when the local wall clock steps backward or when `msg.pt` is ahead of the local wall clock), resetting `l = 0` whenever physical time advances past `lastPt`.
 6. **Google TrueTime and Commit Wait.** TrueTime returns an explicit uncertainty interval $[t_{\text{earliest}}, t_{\text{latest}}]$ of half-width $\varepsilon$ (guaranteed via GPS + atomic clocks to bound true physical time, typically $\varepsilon \le 1\text{--}7\text{ ms}$). When a coordinator assigns commit timestamp $s = t_{\text{latest}}$, it waits until $\text{TT.now().earliest} > s$ (a wait of $2\varepsilon$) before releasing locks or exposing the write, ensuring any subsequent transaction anywhere on Earth receives a strictly larger timestamp.
 
-### Part B: Worked C# Solution (`Chapter02.cs`)
+### Part B: Worked C# Solution (`Chapter03.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter02
+public sealed class Chapter03
 {
     [TestMethod]
     public void Lamport_clock_preserves_causal_order_and_breaks_ties_deterministically()
@@ -428,7 +489,7 @@ file sealed class HybridLogicalClock
 
 ---
 
-## Section 03: Replication, Quorums, and Anti-Entropy
+## Section 04: Replication, Quorums, and Anti-Entropy
 
 ### Part A: Worked Questionnaire Answers
 
@@ -439,7 +500,7 @@ file sealed class HybridLogicalClock
 5. **Digest-based Read Repair.** The coordinator sends a full data read to 1 replica and lightweight **digest (checksum + version) reads** to the other $R - 1$ replicas. If all digests match, it returns the full payload immediately. If any digest differs, it fetches full values from all $R$ replicas, returns the newest (or merged) value to the client, and asynchronously writes the newest value back to the stale replicas.
 6. **Merkle Trees for background anti-entropy.** Read repair never heals **cold keys** that are not read. A **Merkle Tree** is a binary tree of hashes over sorted key subranges (leaves). Two replicas compare their 32-byte Root Hashes; if equal, the entire range is in sync. If different, they recurse down only the branches whose hashes differ, isolating the exact out-of-sync key bucket in $O(\log B)$ rounds. Without virtual nodes, node additions/removals shift key range boundaries and invalidate the tree's bucket layout.
 
-### Part B: Worked C# Solution (`Chapter03.cs`)
+### Part B: Worked C# Solution (`Chapter04.cs`)
 
 ```csharp
 using System.Security.Cryptography;
@@ -448,7 +509,7 @@ using System.Text;
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter03
+public sealed class Chapter04
 {
     [TestMethod]
     public void Strict_quorum_reads_latest_version_and_triggers_read_repair_on_stale_replicas()
@@ -670,7 +731,7 @@ file static class MerkleTree
 
 ---
 
-## Section 04: Consensus, Leases, and Split-Brain
+## Section 05: Consensus, Leases, and Split-Brain
 
 ### Part A: Worked Questionnaire Answers
 
@@ -681,13 +742,13 @@ file static class MerkleTree
 5. **Leases vs GC pauses.** Indefinite locks wedge a resource forever if the lock holder crashes. A **time-bounded lease** expires automatically after duration $T_{\text{lease}}$. However, if Leader 1 checks its local lease timer (`valid!`) and then freezes in a 15-second GC pause right before sending a write packet, its lease expires while frozen, Leader 2 acquires the lease, and Leader 1 wakes up and overwrites Leader 2's state.
 6. **Monotonic Fencing Tokens, Resource Fencing, and STONITH.** Every time the lock/lease service grants leadership, it increments a 64-bit monotonic **Fencing Token** (`33, 34, 35...`). Every write to the storage server carries the writer's token, and the storage server rejects any write with `token < maxSeenToken`. **Resource Fencing** revokes the old node's storage/network access (via tokens or SAN/switch ACLs); **Node Fencing (`STONITH`)** powers off or resets the physical machine via IPMI/BMC.
 
-### Part B: Worked C# Solution (`Chapter04.cs`)
+### Part B: Worked C# Solution (`Chapter05.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter04
+public sealed class Chapter05
 {
     [TestMethod]
     public void Paxos_phase_one_discovers_already_chosen_value_and_prevents_overwriting_it()
@@ -857,7 +918,7 @@ file sealed class FencedStorageServer
 
 ---
 
-## Section 05: Consistency and Transaction Isolation Models
+## Section 06: Consistency and Transaction Isolation Models
 
 ### Part A: Worked Questionnaire Answers
 
@@ -868,13 +929,13 @@ file sealed class FencedStorageServer
 5. **Write Skew under Snapshot Isolation (`MVCC`).** Both Alice (`T1`) and Bob (`T2`) start transactions at `Snapshot = 10` where both doctors are `on-call` (`count = 2`). Both read `count = 2 >= 2`, then `T1` updates `Alice = off-call` and `T2` updates `Bob = off-call`. Because `T1` and `T2` modified *different* keys (`Alice` vs `Bob`), Snapshot Isolation's First-Committer-Wins write-write conflict check passes both commits, leaving `0` doctors on call!
 6. **2PL vs Serializable Snapshot Isolation (`SSI`).** **Strict Two-Phase Locking (`2PL`)** prevents Write Skew pessimistically by acquiring shared (`S`) index-range/predicate locks on read and upgrading to exclusive (`X`) locks on write (causing readers and writers to block each other and deadlocking `T1` and `T2`). **SSI** runs optimistically on lock-free **MVCC** (readers never block writers), tracking `SIREAD` rw-antidependencies and aborting the second committer at `COMMIT` time if any key/predicate in its `ReadSet` was modified after its snapshot.
 
-### Part B: Worked C# Solution (`Chapter05.cs`)
+### Part B: Worked C# Solution (`Chapter06.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter05
+public sealed class Chapter06
 {
     [TestMethod]
     public void Snapshot_isolation_permits_write_skew_when_concurrent_transactions_mutate_disjoint_keys()
@@ -1041,7 +1102,7 @@ file sealed class MvccDatabase
 
 ---
 
-## Section 06: Write-Ahead Logs and Storage Engines
+## Section 07: Write-Ahead Logs and Storage Engines
 
 ### Part A: Worked Questionnaire Answers
 
@@ -1052,7 +1113,7 @@ file sealed class MvccDatabase
 5. **Tombstones and Size-Tiered vs Leveled Compaction.** Because SSTables are immutable on disk, deleting a key in an LSM-Tree appends a **Tombstone** marker that masks older versions until compaction reaches the oldest level. **Size-Tiered Compaction** merges similarly sized SSTables (lower write amplification, higher temporary disk space overhead up to 50%); **Leveled Compaction** organizes levels `L1..Lk` ($10\times$ growth per level) into non-overlapping key ranges (lower space amplification and faster point reads, higher compaction write amplification).
 6. **Log End Offset (`LEO`) vs High-Water Mark (`HWM`).** `LEO` is the latest entry appended to the leader's local WAL; `HWM` is the highest entry replicated to a quorum of followers. Exposing entries above `HWM` to readers would allow a client to read uncommitted state that vanishes if the leader crashes before replicating it.
 
-### Part B: Worked C# Solution (`Chapter06.cs`)
+### Part B: Worked C# Solution (`Chapter07.cs`)
 
 ```csharp
 using System.Buffers.Binary;
@@ -1061,7 +1122,7 @@ using System.Text;
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter06
+public sealed class Chapter07
 {
     [TestMethod]
     public void Write_ahead_log_validates_crc_and_truncates_torn_tail_record_on_recovery()
@@ -1280,7 +1341,7 @@ file sealed class MiniLsmEngine
 
 ---
 
-## Section 07: Indexes and Data Modeling: SQL vs NoSQL
+## Section 08: Indexes and Data Modeling: SQL vs NoSQL
 
 ### Part A: Worked Questionnaire Answers
 
@@ -1291,13 +1352,13 @@ file sealed class MiniLsmEngine
 5. **SQL vs NoSQL access modeling.** Relational SQL stores normalize entities into 3rd Normal Form (**model the data first**) to support arbitrary ad-hoc joins and multi-table ACID transactions. Wide-Column and Document NoSQL stores at scale partition horizontally across nodes where cross-node joins are prohibitive, so you **model the queries first**, designing each table's `(PartitionKey, ClusteringKey)` so hot-path reads hit a single partition in one hop.
 6. **Fowler's PoEAA Data Patterns.** **Active Record** puts DB access and domain logic directly on the row object; **Data Mapper** isolates a persistence-ignorant Domain Model from the DB schema; **Unit of Work** tracks all objects modified during a request and commits them atomically; **Identity Map** ensures each DB row is loaded into at most one in-memory object instance per Unit of Work; **Lazy Load** defers loading child relations (risking the $N + 1$ query anti-pattern in loops); and **Inheritance Mapping** maps subclasses into **Single Table (`TPH`)**, **Class Table (`TPT`)**, or **Concrete Table (`TPC`)** layouts.
 
-### Part B: Worked C# Solution (`Chapter07.cs`)
+### Part B: Worked C# Solution (`Chapter08.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter07
+public sealed class Chapter08
 {
     [TestMethod]
     public void Covering_index_eliminates_clustered_bookmark_lookups()
@@ -1475,7 +1536,7 @@ file sealed class UnitOfWorkSession
 
 ---
 
-## Section 08: Data Partitioning and Hashing Schemes
+## Section 09: Data Partitioning and Hashing Schemes
 
 ### Part A: Worked Questionnaire Answers
 
@@ -1486,7 +1547,7 @@ file sealed class UnitOfWorkSession
 5. **The three problems solved by Virtual Nodes (`Vnodes`).** Placing only 1 token per physical server causes: (1) high statistical variance in arc sizes (load imbalance); (2) dumping 100% of a crashed node's load onto a single clockwise neighbor; and (3) inability to weight heterogeneous server hardware. Assigning $V = 128\text{--}256$ **Virtual Nodes** per physical machine reduces load standard deviation to $\approx 1/\sqrt{V}$, spreads failover and bootstrap traffic across dozens of peers, and weights larger machines proportionally.
 6. **Rendezvous Hashing (Highest Random Weight, `HRW`).** Computes $\text{Owner}(k) = \arg\max_{n_i} \text{Hash}(n_i \parallel k)$. It requires zero ring data structures, achieves exact $1/N$ minimal disruption, selects $R$ distinct physical replicas simply by taking the top $R$ highest weights in one sort pass, and is ideal when $N \le 200$ shards/gateways (where $O(N)$ hash evaluations take $< 1\text{ }\mu\text{s}$).
 
-### Part B: Worked C# Solution (`Chapter08.cs`)
+### Part B: Worked C# Solution (`Chapter09.cs`)
 
 ```csharp
 using System.Text;
@@ -1494,7 +1555,7 @@ using System.Text;
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter08
+public sealed class Chapter09
 {
     [TestMethod]
     public void Consistent_hash_ring_with_virtual_nodes_moves_only_fractional_keys_and_picks_distinct_physical_replicas()
@@ -1665,7 +1726,7 @@ file static class RendezvousHasher
 
 ---
 
-## Section 09: Probabilistic Data Structures at Scale
+## Section 10: Probabilistic Data Structures at Scale
 
 ### Part A: Worked Questionnaire Answers
 
@@ -1676,7 +1737,7 @@ file static class RendezvousHasher
 5. **CMS `(epsilon, delta)` sizing, merging, and Top-$K$.** Setting width $w = \lceil e / \varepsilon \rceil$ and depth $d = \lceil \ln(1/\delta) \rceil$ guarantees $\hat{f}(x) \le f(x) + \varepsilon N$ with probability $\ge 1 - \delta$. Two sketches with identical dimensions and seeds merge by **element-wise matrix addition**. Pairing CMS with a **Min-Heap of size $K$** tracks the Top-$K$ heavy hitters in streaming pass.
 6. **HyperLogLog (`HLL`) intuition.** In a uniform binary hash stream, a prefix of $\rho - 1$ leading zeros occurs with probability $2^{-\rho}$. HLL splits incoming hashes by their top $b$ bits into $m = 2^b$ registers (e.g., $m = 16{,}384$, using `12 KB`), records the maximum leading-zero run $\rho_{\max}$ seen in each register, and takes the bias-corrected **harmonic mean** across all $m$ registers to estimate `COUNT(DISTINCT)` with $\approx 1.04/\sqrt{m}$ (`0.81%`) error.
 
-### Part B: Worked C# Solution (`Chapter09.cs`)
+### Part B: Worked C# Solution (`Chapter10.cs`)
 
 ```csharp
 using System.Collections;
@@ -1685,7 +1746,7 @@ using System.Text;
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter09
+public sealed class Chapter10
 {
     [TestMethod]
     public void Bloom_filter_produces_zero_false_negatives_and_bounded_false_positives()
@@ -1856,7 +1917,7 @@ file sealed class CountMinSketch
 
 ---
 
-## Section 10: Networking, Proxies, and Real-Time Protocols
+## Section 11: Networking, Proxies, and Real-Time Protocols
 
 ### Part A: Worked Questionnaire Answers
 
@@ -1867,13 +1928,13 @@ file sealed class CountMinSketch
 5. **The five real-time protocols.** **HTTP Short Polling** issues periodic `GET`s (high empty-response overhead); **HTTP Long-Polling** holds a `GET` open on the server until an event arrives; **Server-Sent Events (`SSE`)** streams unidirectional text events over standard HTTP; **WebSockets** upgrades HTTP (`101`) to a persistent full-duplex binary/text TCP socket; **gRPC Streaming** multiplexes full-duplex typed Protobuf streams over HTTP/2.
 6. **SSE `Last-Event-ID` reconnection.** Each SSE message includes an `id: <eventId>` line. If the TCP connection drops, the browser's `EventSource` automatically reconnects and sends `Last-Event-ID: <eventId>`, allowing the server to replay missed events from a ring buffer. Choose SSE over WebSockets whenever communication is **unidirectional server-to-client** (live feeds, AI token streaming, rollout progress) and you want standard HTTP/2 multiplexing and firewall compatibility without custom socket framing.
 
-### Part B: Worked C# Solution (`Chapter10.cs`)
+### Part B: Worked C# Solution (`Chapter11.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter10
+public sealed class Chapter11
 {
     [TestMethod]
     public void Power_of_two_random_choices_selects_less_loaded_healthy_backend()
@@ -1960,7 +2021,293 @@ file sealed class SseStreamBuffer
 
 ---
 
-## Section 11: Caching Architectures and Failure Modes
+## Section 12: Distributed Identity, Authorization, and Cryptography
+
+### Part A: Worked Questionnaire Answers
+
+1. **Platform-Attested Workload Identity (`OIDC` and `SPIFFE`).** Instead of injecting long-lived static secrets into environment variables, a local host agent (`SPIRE Agent` / `kubelet` / cloud metadata agent) attests the running container's kernel process identity and issues a short-lived `X.509-SVID` or signed `OIDC` JWT (`spiffe://trust-domain/ns/.../sa/...`). The workload exchanges that token via OIDC federation with the target cloud STS for short-lived scoped access (`AWS IAM Roles for Service Accounts`, `Azure Managed Identity / Workload Identity Federation`, `GCP Workload Identity`).
+2. **Opaque Tokens vs Stateless `JWT / JWKS` and Static Stability.** Opaque tokens require a synchronous lookup against a central session store on every request (easy revocation, poor latency and availability). Signed `JWT`s verify locally in RAM using cached `JWKS` public keys. Four mandatory guardrails: (1) cache `JWKS` keys with long stale-if-error grace windows and rate-limited `kid` refreshes so an `IdP` outage never breaks the Data Plane; (2) enforce an explicit asymmetric `alg` allowlist (`ES256`, `RS256`); (3) validate `iss`, `aud`, `exp`, and `nbf`; and (4) pair short `5-15m` token TTLs with an asynchronously pushed revocation bitset.
+3. **Confused Deputy and `RFC 8693` Token Exchange.** If Service A and Service B share the same `IdP` and Service B fails to check `aud == "service-b"`, a caller holding a valid token minted for low-privilege Service A can replay it against high-privilege Service B. Strict per-service `aud` validation plus `RFC 8693` On-Behalf-Of (`OBO`) token exchange scopes every hop's token to its exact target audience.
+4. **`RBAC`, `ABAC`, Zanzibar `ReBAC`, and the New Enemy Problem.** `RBAC` assigns coarse roles; `ABAC` evaluates attribute predicates; `ReBAC` (Google Zanzibar) models permissions as uniform `object#relation@subject` graph tuples. Under eventual consistency, if Alice removes Bob from `group:sre` at `t1` and creates confidential `doc:incident-9` visible to `group:sre` at `t2`, Bob can hit a lagging AuthZ replica still holding `t0 < t1` group state and read a resource created *after* his access was revoked (**New Enemy**).
+5. **How Zanzibar `Zookies` work.** Every ACL or protected resource write returns an opaque monotonic causal version token (`Zookie`), stored alongside the resource metadata. When evaluating `Check(object, relation, user, minZookie)`, any regional replica with `AppliedWatermark >= minZookie` (`> 99%` of checks) answers from local RAM in `< 1 ms`; any replica lagging behind `minZookie` refuses stale state and waits or forwards to a caught-up quorum.
+6. **KMS Envelope Encryption (`KEK` vs `DEK`).** Network HSMs / Cloud KMS endpoints throttle at a few thousand ops/sec and add network RTT. Envelope Encryption generates a symmetric 256-bit `DEK` (`AES-GCM`), wraps it once via KMS under the tenant's HSM-resident `KEK` (`WrappedDEK`), caches the plaintext `DEK` in memory for a bounded count/TTL to encrypt records locally at CPU speed, and stores `(KekVersion, WrappedDEK, Nonce, Ciphertext, Tag)` so `KEK` rotation never requires re-encrypting multi-petabyte historical data.
+
+### Part B: Worked C# Solution (`Chapter12.cs`)
+
+```csharp
+using System.Security.Cryptography;
+
+namespace PrincipalEngineerDrills;
+
+[TestClass]
+public sealed class Chapter12
+{
+    [TestMethod]
+    public void Zanzibar_zookie_guard_prevents_new_enemy_stale_replica_access_after_membership_revocation()
+    {
+        ZanzibarReplica primary = new ZanzibarReplica();
+        ZanzibarReplica laggingReplica = new ZanzibarReplica();
+
+        RelationTuple bobInGroup = new RelationTuple("group:sre", "member", "user:bob");
+        RelationTuple aliceInGroup = new RelationTuple("group:sre", "member", "user:alice");
+        primary.ApplyLogEntry(version: 1, isAdd: true, bobInGroup);
+        primary.ApplyLogEntry(version: 2, isAdd: true, aliceInGroup);
+        laggingReplica.ApplyLogEntry(version: 1, isAdd: true, bobInGroup);
+        laggingReplica.ApplyLogEntry(version: 2, isAdd: true, aliceInGroup);
+
+        // t1 (v=3): Alice removes Bob from group:sre; t2 (v=4): Alice grants group:sre viewer access to doc:incident-9
+        RelationTuple docGrant = new RelationTuple("doc:incident-9", "viewer", "group:sre#member");
+        primary.ApplyLogEntry(version: 3, isAdd: false, bobInGroup);
+        primary.ApplyLogEntry(version: 4, isAdd: true, docGrant);
+        long docZookie = primary.AppliedWatermark;
+
+        // Lagging replica still sits at v=2: without a zookie floor (minZookie=0), if docGrant were cached/evaluated against v=2 membership,
+        // stale state is unsafe. With minZookie = docZookie (4), laggingReplica deterministically reports IsFreshEnough = false!
+        (bool freshOnLagging, bool allowedOnLagging) = laggingReplica.Check("doc:incident-9", "viewer", "user:bob", minZookie: docZookie);
+        Assert.IsFalse(freshOnLagging);
+        Assert.IsFalse(allowedOnLagging);
+
+        // Fallback / caught-up check on primary (or replica after replication catches up to v=4) denies Bob and allows Alice.
+        laggingReplica.ApplyLogEntry(version: 3, isAdd: false, bobInGroup);
+        laggingReplica.ApplyLogEntry(version: 4, isAdd: true, docGrant);
+
+        (bool freshForBob, bool bobAllowed) = laggingReplica.Check("doc:incident-9", "viewer", "user:bob", minZookie: docZookie);
+        (bool freshForAlice, bool aliceAllowed) = laggingReplica.Check("doc:incident-9", "viewer", "user:alice", minZookie: docZookie);
+        Assert.IsTrue(freshForBob);
+        Assert.IsFalse(bobAllowed);
+        Assert.IsTrue(freshForAlice);
+        Assert.IsTrue(aliceAllowed);
+    }
+
+    [TestMethod]
+    public void Envelope_encryption_caches_dek_to_avoid_per_record_kms_calls_and_survives_kek_rotation()
+    {
+        SimulatedKms kms = new SimulatedKms();
+        EnvelopeEncryptionService encryptor = new EnvelopeEncryptionService(kms, maxMessagesPerDek: 100);
+
+        byte[] plaintext1 = "tenant-eu-1:telemetry-payload-01"u8.ToArray();
+        byte[] plaintext2 = "tenant-eu-1:telemetry-payload-02"u8.ToArray();
+
+        EncryptedEnvelope env1 = encryptor.Encrypt("tenant-eu-1", plaintext1);
+        EncryptedEnvelope env2 = encryptor.Encrypt("tenant-eu-1", plaintext2);
+
+        // Both records share the cached DEK, making only 1 KMS GenerateDataKey call total!
+        Assert.AreEqual(1, kms.GenerateDataKeyCalls);
+
+        // Rotate the root KEK in KMS from v1 to v2 and encrypt two post-rotation records
+        kms.RotateKek();
+        EnvelopeEncryptionService postRotationWriter = new EnvelopeEncryptionService(kms, maxMessagesPerDek: 100);
+        byte[] plaintext3 = "tenant-eu-1:post-rotation-payload-01"u8.ToArray();
+        byte[] plaintext4 = "tenant-eu-1:post-rotation-payload-02"u8.ToArray();
+        EncryptedEnvelope env3 = postRotationWriter.Encrypt("tenant-eu-1", plaintext3);
+        EncryptedEnvelope env4 = postRotationWriter.Encrypt("tenant-eu-1", plaintext4);
+
+        Assert.IsGreaterThan(env1.KekVersion, env3.KekVersion);
+
+        // A cold reader decrypts all 4 records across both KEK generations (v1 and v2),
+        // calling KMS.UnwrapKey only twice (once for the shared v1 DEK, once for the shared v2 DEK)!
+        EnvelopeEncryptionService coldReader = new EnvelopeEncryptionService(kms, maxMessagesPerDek: 100);
+        CollectionAssert.AreEqual(plaintext1, coldReader.Decrypt("tenant-eu-1", env1));
+        CollectionAssert.AreEqual(plaintext2, coldReader.Decrypt("tenant-eu-1", env2));
+        CollectionAssert.AreEqual(plaintext3, coldReader.Decrypt("tenant-eu-1", env3));
+        CollectionAssert.AreEqual(plaintext4, coldReader.Decrypt("tenant-eu-1", env4));
+        Assert.AreEqual(2, kms.UnwrapKeyCalls);
+    }
+}
+
+file readonly record struct RelationTuple(string ObjectId, string Relation, string Subject);
+
+file sealed class ZanzibarReplica
+{
+    private readonly HashSet<RelationTuple> _tuples = new HashSet<RelationTuple>();
+    private readonly Dictionary<(string ObjectId, string Relation), List<string>> _usersetRules =
+        new Dictionary<(string ObjectId, string Relation), List<string>>();
+
+    public long AppliedWatermark { get; private set; }
+
+    public void ApplyLogEntry(long version, bool isAdd, RelationTuple tuple)
+    {
+        if (version <= AppliedWatermark)
+        {
+            return;
+        }
+
+        if (isAdd)
+        {
+            _tuples.Add(tuple);
+            if (tuple.Subject.Contains('#', StringComparison.Ordinal))
+            {
+                (string ObjectId, string Relation) key = (tuple.ObjectId, tuple.Relation);
+                if (!_usersetRules.TryGetValue(key, out List<string>? targets))
+                {
+                    targets = new List<string>();
+                    _usersetRules[key] = targets;
+                }
+
+                targets.Add(tuple.Subject);
+            }
+        }
+        else
+        {
+            _tuples.Remove(tuple);
+        }
+
+        AppliedWatermark = version;
+    }
+
+    public (bool IsFreshEnough, bool Allowed) Check(string objectId, string relation, string user, long minZookie)
+    {
+        if (AppliedWatermark < minZookie)
+        {
+            return (false, false);
+        }
+
+        return (true, EvaluateGraph(objectId, relation, user));
+    }
+
+    private bool EvaluateGraph(string objectId, string relation, string user)
+    {
+        if (_tuples.Contains(new RelationTuple(objectId, relation, user)))
+        {
+            return true;
+        }
+
+        if (_usersetRules.TryGetValue((objectId, relation), out List<string>? indirectUsersets))
+        {
+            foreach (string userset in indirectUsersets)
+            {
+                int hashIdx = userset.IndexOf('#', StringComparison.Ordinal);
+                string groupObj = userset[..hashIdx];
+                string groupRel = userset[(hashIdx + 1)..];
+                if (EvaluateGraph(groupObj, groupRel, user))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+}
+
+file readonly record struct EncryptedEnvelope(
+    int KekVersion,
+    byte[] WrappedDek,
+    byte[] Nonce,
+    byte[] Ciphertext,
+    byte[] Tag);
+
+file sealed class SimulatedKms
+{
+    private readonly Dictionary<int, byte[]> _kekVersions = new Dictionary<int, byte[]>();
+    private int _activeVersion = 1;
+
+    public int GenerateDataKeyCalls { get; private set; }
+
+    public int UnwrapKeyCalls { get; private set; }
+
+    public SimulatedKms()
+    {
+        _kekVersions[1] = RandomNumberGenerator.GetBytes(32);
+    }
+
+    public void RotateKek()
+    {
+        _activeVersion++;
+        _kekVersions[_activeVersion] = RandomNumberGenerator.GetBytes(32);
+    }
+
+    public (int KekVersion, byte[] PlaintextDek, byte[] WrappedDek) GenerateDataKey(string tenantContext)
+    {
+        GenerateDataKeyCalls++;
+        byte[] dek = RandomNumberGenerator.GetBytes(32);
+        byte[] wrapped = ProtectWithKek(_activeVersion, dek, tenantContext);
+        return (_activeVersion, dek, wrapped);
+    }
+
+    public byte[] UnwrapKey(int kekVersion, byte[] wrappedDek, string tenantContext)
+    {
+        UnwrapKeyCalls++;
+        byte[] kek = _kekVersions[kekVersion];
+        ReadOnlySpan<byte> nonce = wrappedDek.AsSpan(0, 12);
+        ReadOnlySpan<byte> tag = wrappedDek.AsSpan(12, 16);
+        ReadOnlySpan<byte> cipher = wrappedDek.AsSpan(28);
+        byte[] dek = new byte[cipher.Length];
+
+        using AesGcm aes = new AesGcm(kek, tagSizeInBytes: 16);
+        aes.Decrypt(nonce, cipher, tag, dek, System.Text.Encoding.UTF8.GetBytes(tenantContext));
+        return dek;
+    }
+
+    private byte[] ProtectWithKek(int kekVersion, ReadOnlySpan<byte> plaintextDek, string tenantContext)
+    {
+        byte[] kek = _kekVersions[kekVersion];
+        byte[] output = new byte[12 + 16 + plaintextDek.Length];
+        Span<byte> nonce = output.AsSpan(0, 12);
+        Span<byte> tag = output.AsSpan(12, 16);
+        Span<byte> cipher = output.AsSpan(28);
+        RandomNumberGenerator.Fill(nonce);
+
+        using AesGcm aes = new AesGcm(kek, tagSizeInBytes: 16);
+        aes.Encrypt(nonce, plaintextDek, cipher, tag, System.Text.Encoding.UTF8.GetBytes(tenantContext));
+        return output;
+    }
+}
+
+file sealed class EnvelopeEncryptionService
+{
+    private readonly SimulatedKms _kms;
+    private readonly int _maxMessagesPerDek;
+    private readonly Dictionary<string, (int KekVersion, byte[] Dek, byte[] WrappedDek, int RemainingUses)> _activeDeks =
+        new Dictionary<string, (int, byte[], byte[], int)>(StringComparer.Ordinal);
+    private readonly Dictionary<string, byte[]> _unwrapCache = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+
+    public EnvelopeEncryptionService(SimulatedKms kms, int maxMessagesPerDek)
+    {
+        _kms = kms;
+        _maxMessagesPerDek = maxMessagesPerDek;
+    }
+
+    public EncryptedEnvelope Encrypt(string tenantId, ReadOnlySpan<byte> plaintext)
+    {
+        if (!_activeDeks.TryGetValue(tenantId, out (int KekVersion, byte[] Dek, byte[] WrappedDek, int RemainingUses) entry) ||
+            entry.RemainingUses <= 0)
+        {
+            (int kekVer, byte[] dek, byte[] wrapped) = _kms.GenerateDataKey(tenantId);
+            entry = (kekVer, dek, wrapped, _maxMessagesPerDek);
+        }
+
+        _activeDeks[tenantId] = (entry.KekVersion, entry.Dek, entry.WrappedDek, entry.RemainingUses - 1);
+
+        byte[] nonce = RandomNumberGenerator.GetBytes(12);
+        byte[] ciphertext = new byte[plaintext.Length];
+        byte[] tag = new byte[16];
+
+        using AesGcm aes = new AesGcm(entry.Dek, tagSizeInBytes: 16);
+        aes.Encrypt(nonce, plaintext, ciphertext, tag, System.Text.Encoding.UTF8.GetBytes(tenantId));
+        return new EncryptedEnvelope(entry.KekVersion, entry.WrappedDek, nonce, ciphertext, tag);
+    }
+
+    public byte[] Decrypt(string tenantId, EncryptedEnvelope envelope)
+    {
+        string cacheKey = $"{tenantId}:{envelope.KekVersion}:{Convert.ToBase64String(envelope.WrappedDek)}";
+        if (!_unwrapCache.TryGetValue(cacheKey, out byte[]? dek))
+        {
+            dek = _kms.UnwrapKey(envelope.KekVersion, envelope.WrappedDek, tenantId);
+            _unwrapCache[cacheKey] = dek;
+        }
+
+        byte[] plaintext = new byte[envelope.Ciphertext.Length];
+        using AesGcm aes = new AesGcm(dek, tagSizeInBytes: 16);
+        aes.Decrypt(envelope.Nonce, envelope.Ciphertext, envelope.Tag, plaintext, System.Text.Encoding.UTF8.GetBytes(tenantId));
+        return plaintext;
+    }
+}
+```
+
+---
+
+## Section 13: Caching Architectures and Failure Modes
 
 ### Part A: Worked Questionnaire Answers
 
@@ -1971,13 +2318,13 @@ file sealed class SseStreamBuffer
 5. **Why Cache-Aside invalidates (`Delete`) instead of updating (`Set`) on write.** If two concurrent writers `W1` and `W2` update the DB in order `W1 -> W2`, their network calls to `Set` the cache can arrive out of order (`W2` then `W1`), leaving the cache permanently poisoned with `W1`'s older value.
 6. **The Slow-Reader Stale-Set Race and Memcache Leases.** Even with `Update DB -> Delete Cache`, if Reader A misses a cold cache and reads old `v1` from the DB, then pauses in GC while Writer B updates the DB to `v2` and deletes the cache key, Reader A can resume and `Set(v1)` into the cache! Meta's **Memcache Lease** assigns Reader A a monotonic `leaseToken` on miss and invalidates that token when Writer B calls `Delete`; when Reader A calls `TrySetWithLease(v1, leaseToken)`, the cache rejects the invalidated lease token.
 
-### Part B: Worked C# Solution (`Chapter11.cs`)
+### Part B: Worked C# Solution (`Chapter13.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter11
+public sealed class Chapter13
 {
     [TestMethod]
     public void Lru_cache_evicts_least_recently_used_item_in_constant_time()
@@ -2105,7 +2452,7 @@ file sealed class LeaseProtectedCache
 
 ---
 
-## Section 12: Rate Limiting, Throttling, and Resiliency
+## Section 14: Rate Limiting, Throttling, and Resiliency
 
 ### Part A: Worked Questionnaire Answers
 
@@ -2116,13 +2463,13 @@ file sealed class LeaseProtectedCache
 5. **Circuit Breaker state machine.** Starts **Closed** (requests pass through; sliding window counts failures). When failure rate crosses threshold, transitions to **Open** (fails fast in `0 ms` for `breakDuration`). When `breakDuration` elapses, transitions to **Half-Open** (admits a bounded number of probe requests: if probes succeed, resets to **Closed**; if any probe fails, trips immediately back to **Open**).
 6. **Bulkheads, Shuffle Sharding, and Liveness vs Readiness probes.** **Bulkheads** isolate thread/connection pools per dependency. **Shuffle Sharding** assigns each tenant a random subset of $k$ workers (e.g., 4 out of 100, giving $\binom{100}{4} \approx 3.9\text{M}$ combinations) so a poisonous tenant crashing its 4 workers leaves $99.99997\%$ of other tenants unaffected. A Kubernetes **Liveness Probe** must never check a downstream DB because a temporary DB slowdown would cause Kubernetes to kill and restart all application pods at once; use **Readiness Probes** to remove pods from load-balancer rotation instead.
 
-### Part B: Worked C# Solution (`Chapter12.cs`)
+### Part B: Worked C# Solution (`Chapter14.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter12
+public sealed class Chapter14
 {
     [TestMethod]
     public void Token_bucket_allows_burst_up_to_capacity_and_refills_linearly_over_time()
@@ -2308,7 +2655,7 @@ file sealed class CircuitBreakerStateMachine
 
 ---
 
-## Section 13: Microservices, Messaging, and Event-Driven Architecture
+## Section 15: Microservices, Messaging, and Event-Driven Architecture
 
 ### Part A: Worked Questionnaire Answers
 
@@ -2319,13 +2666,13 @@ file sealed class CircuitBreakerStateMachine
 5. **Dual-Write Bug and Transactional Outbox + Idempotent Inbox.** Writing to a DB and then calling `kafka.Publish()` outside a shared transaction risks crashing in between, leaving DB and broker permanently out of sync. The **Transactional Outbox** inserts the event into an `Outbox` table inside the *exact same local ACID DB transaction* as the domain update; a background relay publishes pending outbox rows at-least-once, and consumers deduplicate `EventId`s in an **Idempotent Inbox**.
 6. **Sagas, Compensating Transactions, Semantic Locks, CQRS, and Event Sourcing.** **Saga Choreography** chains events peer-to-peer; **Saga Orchestration** uses a central state machine to invoke steps and run reverse **Compensating Transactions** on failure. Because local transactions commit immediately after each step (lacking multi-step ACID isolation), Sagas use **Semantic Locks** (`Status = PendingApproval / Reserved`) to prevent concurrent transactions from misusing intermediate state. **CQRS** splits Command (write) models from Query (read) projections; **Event Sourcing** stores the immutable sequence of domain events as the source of truth.
 
-### Part B: Worked C# Solution (`Chapter13.cs`)
+### Part B: Worked C# Solution (`Chapter15.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter13
+public sealed class Chapter15
 {
     [TestMethod]
     public void Pattern_matched_router_selects_most_specific_microservice_rule_without_hardcoded_addresses()
@@ -2524,24 +2871,24 @@ file static class SagaOrchestrator
 
 ---
 
-## Section 14: Domain-Driven Design and Software Architecture Patterns
+## Section 16: Domain-Driven Design and Software Architecture Patterns
 
 ### Part A: Worked Questionnaire Answers
 
-1. **SOLID, Law of Demeter, and Postel's Law.** **SRP** (one reason/actor to change); **OCP** (extend behavior via new implementations without modifying existing tested code); **LSP** (subtypes must honor the full contract of their base type); **ISP** (split bloated interfaces into focused client-specific roles); and **DIP** (high-level domain modules define repository/messaging interfaces that low-level SQL/Kafka infrastructure projects implement). **Law of Demeter** forbids chaining through deep internal object graphs (`a.B.C.Do()`). **Postel's Law** requires emitting strict, well-formed payloads while tolerating unknown fields on input.
+1. **SOLID boundaries and composition over inheritance.** **SRP** (one operational concern or business actor per module); **OCP** (extend behavior via new implementations without editing existing tested code); **LSP** (implementations must honor the full behavioral contract of their abstraction); **ISP** (split broad interfaces into focused client-specific roles); and **DIP** (high-level domain modules define repository and messaging contracts that low-level SQL or Kafka infrastructure modules implement). Composition (`Has-A` collaborators) avoids brittle base-class coupling when independent dimensions of behavior evolve concurrently.
 2. **Core GoF Patterns.** **Factory Method / Abstract Factory / Builder** encapsulate single-object, family, and step-by-step construction. **Adapter** translates incompatible interfaces; **Bridge** separates abstraction and implementation hierarchies; **Composite** models recursive trees uniformly; **Decorator** layers cross-cutting wrappers; **Facade** simplifies a complex subsystem; **Flyweight** shares immutable intrinsic state; **Proxy** controls access. **Chain of Responsibility** forms middleware pipelines; **Command** reifies requests; **Mediator** centralizes hub communication; **State** models lifecycle state machines; **Strategy** swaps algorithms; **Visitor** adds operations over an AST.
 3. **Transaction Script vs Domain Model.** Use **Transaction Script** for simple procedural CRUD microservices where business validation is shallow; use **Domain Model + Service Layer** when rich invariants, complex state machines, and combinatoric business rules must be tested offline without a database.
 4. **Strategic DDD.** **Ubiquitous Language** is a shared, unambiguous vocabulary used identically in conversation and code. **Core Subdomains** hold proprietary competitive advantage (invest in rich DDD); **Supporting** and **Generic Subdomains** use simple scripts or off-the-shelf platforms. **Bounded Contexts** draw explicit boundaries so `Device` in Provisioning is decoupled from `Device` in Billing, avoiding a fragile 150-field enterprise god-class.
 5. **Tactical DDD: Entities, Value Objects, and Aggregates.** An **Entity** has continuous lifecycle identity (`Id`); a **Value Object** is immutable and compared purely by structural value (`SemVer`, `Money`). An **Aggregate** is a transactional consistency boundary rooted at an **Aggregate Root**: (1) external objects reference only the Root; (2) all invariants inside the Aggregate are enforced synchronously on commit; and (3) one transaction mutates **one Aggregate** (referencing other Aggregates by ID only and coordinating across them via Domain Events).
 6. **Cloud Structural, Migration, and Residency Patterns.** **Gateway Routing/Aggregation/Offloading** and **BFF** tailor edge traffic; **Sidecar** attaches operational helpers and **Ambassador** proxies outbound network calls; **Strangler Fig + Anti-Corruption Layer (`ACL`)** incrementally replace a legacy monolith slice by slice; **Valet Key** issues time-limited direct blob SAS/presigned tokens; **Geode** deploys active-active regional compute rings; and **Regional Privacy Mapping Tables** pseudonymize EU customer identifiers at the regional boundary to satisfy GDPR.
 
-### Part B: Worked C# Solution (`Chapter14.cs`)
+### Part B: Worked C# Solution (`Chapter16.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter14
+public sealed class Chapter16
 {
     [TestMethod]
     public void Composite_applicability_expression_evaluates_local_boolean_rules_without_external_service()
@@ -2686,7 +3033,7 @@ file sealed class RegionalPrivacyMappingTable
 
 ---
 
-## Section 15: Distributed File Systems and Coordination: GFS, HDFS, and Chubby
+## Section 17: Distributed File Systems and Coordination: GFS, HDFS, and Chubby
 
 ### Part A: Worked Questionnaire Answers
 
@@ -2697,13 +3044,13 @@ file sealed class RegionalPrivacyMappingTable
 5. **GFS Atomic Record Append vs HDFS WORM.** In GFS `RecordAppend`, the client specifies no offset; if the record would exceed the 64 MB boundary, the Primary pads the chunk and tells the client to retry on the next chunk; otherwise it picks the offset and appends across replicas. Because failed appends are retried without rollback, replicas can contain padding holes and duplicate records (**at-least-once relaxed consistency**). HDFS simplified this to strict **Single-Writer, Write-Once-Read-Many (`WORM`)** byte-identical replicas.
 6. **Chubby locks, KeepAlive, Jeopardy, and Sequencers.** **Coarse-grained locks** are held for hours/days (leader election); **fine-grained locks** are held for milliseconds. Clients create **ephemeral files** and register **Event Watches** to avoid polling. Chubby holds `KeepAlive` calls open via **Long-Polling** to push invalidations for consistent client-side caching; if a Master failover delays `KeepAlive` past local lease expiry, the client enters a **45-second Jeopardy grace window** to reconnect to the new Master without losing its locks. A **Sequencer** is a monotonic fencing token string verified by storage servers.
 
-### Part B: Worked C# Solution (`Chapter15.cs`)
+### Part B: Worked C# Solution (`Chapter17.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter15
+public sealed class Chapter17
 {
     [TestMethod]
     public void Gfs_primary_chunk_server_pads_chunk_at_64mb_boundary_and_assigns_deterministic_append_offsets()
@@ -2808,7 +3155,7 @@ file sealed class ChubbyCoordinator
 
 ---
 
-## Section 16: Wide-Column and Dynamo-Family Stores: BigTable, Dynamo, and Cassandra
+## Section 18: Wide-Column and Dynamo-Family Stores: BigTable, Dynamo, and Cassandra
 
 ### Part A: Worked Questionnaire Answers
 
@@ -2819,13 +3166,13 @@ file sealed class ChubbyCoordinator
 5. **How Cassandra fuses Dynamo and BigTable.** Cassandra adopts **Dynamo's masterless peer-to-peer ring, gossip, and tunable quorums** alongside **BigTable's wide-column model and local LSM-Tree (`CommitLog + MemTable + SSTables`)**. In `PRIMARY KEY ((tenant_id, device_id, bucket_day), recorded_at, event_id)`, the **Partition Key** `(tenant_id, device_id, bucket_day)` is hashed by the Partitioner to choose the node on the Consistent Hash Ring, while the **Clustering Key** `recorded_at, event_id` physically sorts rows within that partition's SSTables for fast range queries.
 6. **Comparison matrix.** BigTable is asymmetric `CP (PC/EC)` with range-partitioned Tablets (fast cross-row scans, single-server tablet serialization). Dynamo is symmetric masterless `AP (PA/EL)` with hash-partitioned key-value blobs and Vector Clocks. Cassandra is symmetric masterless tunable `AP` with hash-partitioned wide-column partitions, sorted intra-partition Clustering Keys, and cell-level Last-Write-Wins timestamps (plus optional Paxos LWT).
 
-### Part B: Worked C# Solution (`Chapter16.cs`)
+### Part B: Worked C# Solution (`Chapter18.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter16
+public sealed class Chapter18
 {
     [TestMethod]
     public void Bigtable_three_level_hierarchy_resolves_user_tablet_server_in_at_most_three_hops_and_caches()
@@ -2937,7 +3284,7 @@ file sealed class CassandraWideColumnStore
 
 ---
 
-## Section 17: Distributed Streaming and Log-Centric Systems: Kafka
+## Section 19: Distributed Streaming and Log-Centric Systems: Kafka
 
 ### Part A: Worked Questionnaire Answers
 
@@ -2948,13 +3295,13 @@ file sealed class CassandraWideColumnStore
 5. **High-Water Mark (`HWM`) and Leader Epoch (`KIP-101`).** `HWM` is the highest offset replicated to all ISRs; consumers can only read up to `HWM`. Because followers learn the updated `HWM` one fetch round-trip *after* appending records, truncating a restarting follower to its stale local `HWM` followed by a leader crash could lose committed writes or diverge logs; Kafka fixed this with a monotonic **Leader Epoch** (`(Epoch, StartOffset)` fencing token) so recovering followers query the active leader for the exact epoch truncation offset.
 6. **Zero-copy `sendfile()`, Idempotent Producers, and KRaft.** Kafka keeps records in wire format inside the **OS Pagecache** and uses the **`sendfile()`** syscall to DMA bytes directly from pagecache to the NIC without copying into user-space JVM heap. **Idempotent Producers** tag batches with `(ProducerId, SequenceNumber)` so the Leader deduplicates retries in memory. **KRaft** replaced external ZooKeeper with an internal Raft metadata topic (`__cluster_metadata`), keeping standby controllers warm in memory and scaling clusters to millions of partitions.
 
-### Part B: Worked C# Solution (`Chapter17.cs`)
+### Part B: Worked C# Solution (`Chapter19.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter17
+public sealed class Chapter19
 {
     [TestMethod]
     public void Kafka_partition_exposes_records_only_up_to_high_water_mark_and_deduplicates_idempotent_producer()
@@ -3066,66 +3413,718 @@ file static class KafkaConsumerGroupAssignor
 
 ---
 
-## Section 18: Capacity Planning and Asymptotic Analysis
+## Section 20: Control Plane vs Data Plane and Cell-Based Architectures
 
 ### Part A: Worked Questionnaire Answers
 
-1. **Worst-case, average-case, amortized complexity, and cache locality.** Appending to a `List<T>` has $O(N)$ **worst-case** time when the backing array doubles, but **$O(1)$ amortized time** averaged across $N$ appends. On real CPUs, an $O(N)$ scan over a contiguous array stays in L1/L2 cache (`0.5–7 ns`), often beating $O(\log N)$ pointer-chasing across heap-allocated BST nodes that suffer `100 ns` RAM cache misses on every hop.
-2. **Hardware Latency Hierarchy.** L1 cache = `0.5 ns`; L2 cache = `7 ns`; Main RAM = `100 ns`; Compress 1 KB (`LZ4`) = `3 us`; NVMe 4 KB random read = `50 us`; Intra-datacenter RTT = `500 us (0.5 ms)`; HDD seek = `10 ms`; Cross-continent RTT (`US <-> EU`) = `150 ms`.
-3. **Time conversions.** $1\text{ day} = 86{,}400\text{ s} \approx 10^5\text{ s}$; $1\text{ year} \approx 3 \times 10^7\text{ s}$; $3\text{ years} \approx 1{,}000\text{ days} \approx 10^8\text{ s}$. Therefore, `500 million requests/day` is $\frac{5 \times 10^8}{10^5} = \mathbf{5{,}000\text{ RPS}}$ average.
-4. **Little's Law ($L = \lambda W$).** At $\lambda = 10{,}000\text{ RPS}$ and $W = 0.01\text{ s}$ (`10 ms`), average concurrency is $L = 10{,}000 \times 0.01 = \mathbf{100\text{ in-flight requests}}$. When downstream latency degrades to $W = 0.5\text{ s}$ (`500 ms`), required concurrency jumps $50\times$ to $L = 10{,}000 \times 0.5 = \mathbf{5{,}000\text{ in-flight connections/threads}}$.
-5. **Server sizing with 33% headroom ($\text{Safe RPS} \approx 30{,}000 / T_{\text{ms}}$).** At $T = 150\text{ ms}$, one server safely handles $\frac{30{,}000}{150} = 200\text{ RPS}$. To serve a peak of `6,000 RPS`, you need $\frac{6{,}000}{200} = \mathbf{30\text{ servers}}$.
-6. **3-Year Storage and Shard Sizing.** `5,000 writes/sec * 4 KB/write` = `20 MB/sec` ($\approx 2\text{ TB/day}$). Over 3 years ($10^8\text{ s}$), raw volume is $20\text{ MB/s} \times 10^8\text{ s} = \mathbf{2\text{ PB raw}}$. With $N = 3$ replication, total physical storage is $\mathbf{6\text{ PB}}$, requiring **2,000 logical shards of `1 TB` raw each** (`6,000` 1 TB replica slices).
+1. **Control Plane vs Data Plane and the Multiplication Rule.** The **Control Plane** handles low-QPS (`10-5,000 RPS`), strongly consistent (`PC/EC`) CRUD, policy authoring, and orchestration at a `99.9%` SLA. The **Data Plane** handles high-QPS (`100K-10M+ RPS`), ultra-low-latency (`PA/EL`) runtime execution at a `99.999%` SLA. Because sequential dependency availability multiplies ($A_{\text{total}} = \prod a_i$), a `99.999%` Data Plane that makes a synchronous hot-path call to a `99.9%` Control Plane drops its effective availability to at most `99.9%`.
+2. **Static Stability and hidden coupling.** A Data Plane is **statically stable** if it continues operating at 100% capacity using already-held local state when the Control Plane is completely unreachable. Three hidden couplings that violate static stability are: (1) falling back to a Control Plane HTTP call on a local cache miss or pod restart, (2) checking a central Control Plane feature-flag service on the request path, and (3) relying on the Control Plane to renew short-lived runtime credentials every few minutes.
+3. **Zero-Dependency Stamp Data Plane pattern.** The Control Plane periodically compacts active policies into an immutable **Baseline Snapshot Blob** (`snapshot-v10400`) in stamp-local object storage and streams real-time mutations into a **stamp-local Incremental Change Queue** (`delta-v10401...`). A booting Data Plane pod reads the local baseline snapshot, replays local queue deltas with `SequenceVersion > SnapshotVersion`, pre-compiles the rules, and publishes the catalog via an atomic reference swap.
+4. **Why both monotonicity guards are mandatory during hydration.** Because snapshot writing and queue delivery are asynchronous, the queue contains historical events (`v <= SnapshotVersion`) already folded into the snapshot, and queue retries can deliver older events out of order after newer events. Checking both `delta.SequenceVersion <= baselineSnapshot.SnapshotVersion` and `existing.Version >= delta.SequenceVersion` guarantees idempotent, monotonic convergence.
+5. **Cell-Based Architectures, Shuffle Sharding, and Safe Rollouts.** A **Cell (Deployment Stamp)** has (1) zero cross-cell runtime state sharing, (2) a fixed, load-tested maximum capacity ceiling, (3) one-cell-at-a-time canary progression, and (4) a thin stateless cell router. Assigning each tenant $k = 4$ workers out of $N = 100$ via **Shuffle Sharding** creates $\binom{100}{4} = 3{,}921{,}225$ virtual shards, reducing complete co-tenant overlap to $1 / 3{,}921{,}225 \approx 0.0000255\%$. Rollouts progress across concentric rings with dual bake-time and sample-size health gates, backed by an **out-of-band Emergency Kill-Switch** that halts discovery, download tokens, and pre-commit client checks in seconds.
+6. **Public REST API and Multi-Language SDK governance.** (1) Author explicit versioned **OpenAPI** contracts first (`?api-version=YYYY-MM-DD`); (2) require **`Idempotency-Key`** headers on mutating `POST`s; (3) return **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** for Long-Running Operations (`> 1-2s`); and (4) use opaque **continuation tokens** instead of `OFFSET/LIMIT`, generating idiomatic SDKs (`C#, Java, Python, Go, TypeScript`) with built-in retry, LRO polling, and async paging iterators.
 
-### Part B: Worked C# Solution (`Chapter18.cs`)
+### Part B: Worked C# Solution (`Chapter20.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter18
+public sealed class Chapter20
 {
     [TestMethod]
-    public void Littles_law_and_headroom_formulas_size_concurrency_servers_and_multi_year_storage()
+    public void Zero_dependency_stamp_cache_hydrates_snapshot_and_reconciles_overlapping_change_queue_deltas_monotonically()
     {
-        double inFlight = CapacityMath.ComputeLittlesLawInFlight(arrivalRateRps: 5_000, latencySeconds: 0.020);
-        Assert.AreEqual(100.0, inFlight, 0.001);
+        PolicySnapshot baseline = new PolicySnapshot(
+            SnapshotVersion: 500,
+            Rules:
+            [
+                new PolicyRule("pol-1", Version: 490, CompiledExpression: "sku == 'pro'"),
+                new PolicyRule("pol-2", Version: 500, CompiledExpression: "region == 'eu'")
+            ]);
 
-        int servers = CapacityMath.ComputeRequiredServers(targetPeakRps: 1_500, processingTimeMs: 200.0);
-        Assert.AreEqual(10, servers);
+        // Out-of-order and overlapping queue events around snapshot boundary 500:
+        PolicyDeltaEvent[] deltas =
+        [
+            new PolicyDeltaEvent(SequenceVersion: 498, DeltaOperation.Upsert, "pol-1", "stale-before-snapshot"),
+            new PolicyDeltaEvent(SequenceVersion: 502, DeltaOperation.Upsert, "pol-3", "os >= 10"),
+            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-2", null),
+            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-3", null) // Older than 502!
+        ];
 
-        long totalBytes = CapacityMath.ComputeThreeYearReplicatedStorageBytes(
-            writesPerSecond: 2_000,
-            bytesPerWrite: 2_000,
-            replicationFactor: 3);
-        Assert.AreEqual(1_200_000_000_000_000L, totalBytes);
+        StampDataPlaneCache stampCache = new StampDataPlaneCache();
+        stampCache.HydrateAndApplyDeltas(baseline, deltas);
+
+        Assert.AreEqual(502L, stampCache.CurrentCatalogVersion);
+        Assert.IsTrue(stampCache.TryGetPolicy("pol-1", out PolicyRule? p1) && p1 is not null && p1.CompiledExpression == "sku == 'pro'");
+        Assert.IsFalse(stampCache.TryGetPolicy("pol-2", out _));
+        Assert.IsTrue(stampCache.TryGetPolicy("pol-3", out PolicyRule? p3) && p3 is not null && p3.Version == 502);
+    }
+
+    [TestMethod]
+    public void Shuffle_sharding_allocates_distinct_endpoints_and_reduces_full_overlap_combinatorially()
+    {
+        long virtualShardCombinations = ShuffleShardAllocator.CountVirtualShardCombinations(totalNodes: 100, endpointsPerTenant: 4);
+        Assert.AreEqual(3_921_225L, virtualShardCombinations);
+
+        int[] shardA = ShuffleShardAllocator.AssignEndpoints("tenant-alpha", totalNodes: 100, endpointsPerTenant: 4);
+        int[] shardB = ShuffleShardAllocator.AssignEndpoints("tenant-bravo", totalNodes: 100, endpointsPerTenant: 4);
+
+        Assert.HasCount(4, shardA.Distinct().ToArray());
+        Assert.HasCount(4, shardB.Distinct().ToArray());
+        CollectionAssert.AreNotEqual(shardA, shardB);
     }
 }
 
-file static class CapacityMath
+file enum DeltaOperation : byte
 {
-    public static double ComputeLittlesLawInFlight(double arrivalRateRps, double latencySeconds)
+    Upsert = 1,
+    Delete = 2
+}
+
+file sealed record PolicyRule(string PolicyId, long Version, string CompiledExpression);
+
+file sealed record PolicySnapshot(long SnapshotVersion, IReadOnlyList<PolicyRule> Rules);
+
+file sealed record PolicyDeltaEvent(
+    long SequenceVersion,
+    DeltaOperation Operation,
+    string PolicyId,
+    string? CompiledExpression);
+
+file sealed class StampDataPlaneCache
+{
+    private Dictionary<string, PolicyRule> _activeRules = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
+
+    public long CurrentCatalogVersion { get; private set; }
+
+    public bool TryGetPolicy(string policyId, out PolicyRule? rule)
     {
-        return arrivalRateRps * latencySeconds;
+        return _activeRules.TryGetValue(policyId, out rule);
     }
 
-    public static int ComputeRequiredServers(double targetPeakRps, double processingTimeMs)
+    public void HydrateAndApplyDeltas(PolicySnapshot baselineSnapshot, IEnumerable<PolicyDeltaEvent> deltaQueue)
     {
-        double safeRpsPerServer = 30_000.0 / processingTimeMs;
-        return (int)Math.Ceiling(targetPeakRps / safeRpsPerServer);
+        Dictionary<string, PolicyRule> state = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
+        long highestVersion = baselineSnapshot.SnapshotVersion;
+
+        foreach (PolicyRule rule in baselineSnapshot.Rules)
+        {
+            state[rule.PolicyId] = rule;
+            if (rule.Version > highestVersion)
+            {
+                highestVersion = rule.Version;
+            }
+        }
+
+        foreach (PolicyDeltaEvent delta in deltaQueue.OrderBy(static d => d.SequenceVersion))
+        {
+            if (delta.SequenceVersion <= baselineSnapshot.SnapshotVersion)
+            {
+                continue;
+            }
+
+            if (state.TryGetValue(delta.PolicyId, out PolicyRule? existing) &&
+                existing.Version >= delta.SequenceVersion)
+            {
+                continue;
+            }
+
+            if (delta.Operation == DeltaOperation.Delete)
+            {
+                state.Remove(delta.PolicyId);
+            }
+            else if (delta.Operation == DeltaOperation.Upsert && delta.CompiledExpression is not null)
+            {
+                state[delta.PolicyId] = new PolicyRule(delta.PolicyId, delta.SequenceVersion, delta.CompiledExpression);
+            }
+
+            if (delta.SequenceVersion > highestVersion)
+            {
+                highestVersion = delta.SequenceVersion;
+            }
+        }
+
+        _activeRules = state;
+        CurrentCatalogVersion = highestVersion;
+    }
+}
+
+file static class ShuffleShardAllocator
+{
+    public static long CountVirtualShardCombinations(int totalNodes, int endpointsPerTenant)
+    {
+        long result = 1;
+        for (int i = 1; i <= endpointsPerTenant; i++)
+        {
+            result = result * (totalNodes - i + 1) / i;
+        }
+
+        return result;
     }
 
-    public static long ComputeThreeYearReplicatedStorageBytes(long writesPerSecond, long bytesPerWrite, int replicationFactor)
+    public static int[] AssignEndpoints(string tenantId, int totalNodes, int endpointsPerTenant)
     {
-        const long ThreeYearsSecondsApprox = 100_000_000L;
-        return writesPerSecond * bytesPerWrite * ThreeYearsSecondsApprox * replicationFactor;
+        List<int> assigned = new List<int>(endpointsPerTenant);
+        uint salt = 0;
+
+        while (assigned.Count < endpointsPerTenant)
+        {
+            uint h = 2166136261u ^ salt;
+            foreach (char c in tenantId)
+            {
+                h ^= c;
+                h *= 16777619u;
+            }
+
+            int candidate = (int)(h % (uint)totalNodes);
+            if (!assigned.Contains(candidate))
+            {
+                assigned.Add(candidate);
+            }
+
+            salt += 0x9E3779B9u;
+        }
+
+        assigned.Sort();
+        return assigned.ToArray();
     }
 }
 ```
 
 ---
 
-## Section 19: Trees, Tries, and Spatial Indexing
+## Section 21: Multi-Tenant Isolation and Noisy-Neighbor Economics
+
+### Part A: Worked Questionnaire Answers
+
+1. **The Four-Tier Multi-Tenancy Isolation Spectrum.** (1) **Shared Pool**: shared compute and shared DB tables partitioned logically by `TenantId` (lowest COGS, highest noisy-neighbor risk); (2) **Pod/Stamp-Partitioned**: shared cell compute with dedicated DB shards/topics for large tenants; (3) **Provider-Hosted Silo**: dedicated cluster per customer inside the SaaS provider's cloud subscription; and (4) **Customer-Hosted (`BYOA / Managed Resource Group`)**: SaaS Control Plane orchestrates Data Plane compute and storage provisioned directly inside the **customer's own cloud account/subscription**.
+2. **Why Customer-Hosted (`BYOA / MRG`) solves sovereignty, noisy neighbors, and COGS.** Customer data and compliance logs remain physically inside the customer's account encrypted with **Customer-Managed Keys (`CMK`)**; evaluation containers consume only that customer's subscription quota (zero cross-tenant noisy neighbors); and cloud compute/storage I/O bills directly to the customer's cloud invoice (100% direct COGS attribution).
+3. **Cross-Boundary Delegation and Asynchronous Provisioning.** The customer deploys an onboarding template granting scoped RBAC on the managed resource boundary to the Control Plane's **Managed Identity (OIDC Federation)** with zero stored secrets. The Control Plane drives an idempotent, asynchronous **`HTTP 202` Reconciliation Saga** to provision and update resources inside the customer boundary.
+4. **Physics of Multi-Tenant Fan-Out Throughput Collapse.** When a `20 MB` input blob spans **200 tenants** (`~100 KB/tenant`) instead of 1 tenant, a naive worker performs **200 separate object-store flushes** (`200 * 25 ms = 5 seconds` of pure network/metadata latency overhead), allocates 200 concurrent compression buffers on the Large Object Heap (`LOH`), and contends on 200 partition locks, dropping single-worker throughput by 85–90%.
+5. **Eliminating Fan-Out Amplification via Batch Coalescing.** Combine (1) **Claim-Check byte-range splitting** across parallel workers, (2) **in-memory tenant batch coalescing** (buffering small-tenant events across blobs until reaching `16-64 MB` or a staleness SLA before flushing), and (3) **`ArrayPool<byte>` memory pooling**. To prevent data loss if a pod crashes before flushing its RAM buffer, **never commit the upstream Kafka/Event Hub offset until the coalesced batch is durably flushed to object storage**.
+6. **Noisy-Neighbor Defense (`Stratified Tiers + Token Buckets + DRR`).** Separate Small, Medium, and Mega-Tenants into stratified worker pools, enforce per-tenant **Token Buckets** at the edge (`HTTP 429`), and schedule shared workers via **Deficit Round-Robin (`DRR`)**, where each active tenant queue receives a `Quantum` credit per round so a mega-tenant with 10,000 queued items cannot block a quiet tenant with 1 item.
+
+### Part B: Worked C# Solution (`Chapter21.cs`)
+
+```csharp
+namespace PrincipalEngineerDrills;
+
+[TestClass]
+public sealed class Chapter21
+{
+    [TestMethod]
+    public void Tenant_batch_coalescer_eliminates_per_blob_fanout_flush_amplification()
+    {
+        TenantBatchCoalescer coalescer = new TenantBatchCoalescer(flushThresholdBytes: 1_000, maxAgeMs: 60_000);
+
+        // Simulate 10 mixed blobs, each containing 50 small tenants (100 bytes per tenant per blob).
+        // Naive flushing would perform 10 * 50 = 500 small flushes!
+        // Coalescing until 1,000 bytes performs only 50 flushes total (a 10x reduction in I/O calls).
+        for (int blobIdx = 0; blobIdx < 10; blobIdx++)
+        {
+            for (int t = 0; t < 50; t++)
+            {
+                coalescer.AppendEvent($"tenant-{t}", payloadBytes: 100, nowMs: blobIdx * 1_000);
+            }
+        }
+
+        Assert.AreEqual(50, coalescer.CompletedFlushCount);
+        Assert.AreEqual(50_000L, coalescer.TotalBytesFlushed);
+    }
+
+    [TestMethod]
+    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
+    {
+        DeficitRoundRobinScheduler<string> scheduler = new DeficitRoundRobinScheduler<string>();
+        scheduler.RegisterTenant("mega-tenant", weightQuantum: 100);
+        scheduler.RegisterTenant("small-hospital", weightQuantum: 100);
+
+        for (int i = 0; i < 50; i++)
+        {
+            scheduler.Enqueue("mega-tenant", $"mega-job-{i}", workCost: 100);
+        }
+
+        scheduler.Enqueue("small-hospital", "urgent-patch", workCost: 100);
+
+        Assert.IsTrue(scheduler.TryDequeueNext(out string? firstTenant, out _));
+        Assert.AreEqual("mega-tenant", firstTenant);
+
+        // On the very next quantum, small-hospital is served immediately instead of waiting behind 49 mega-tenant jobs!
+        Assert.IsTrue(scheduler.TryDequeueNext(out string? secondTenant, out string? secondPayload));
+        Assert.AreEqual("small-hospital", secondTenant);
+        Assert.AreEqual("urgent-patch", secondPayload);
+    }
+}
+
+file sealed class TenantBatchCoalescer
+{
+    private readonly int _flushThresholdBytes;
+    private readonly long _maxAgeMs;
+    private readonly Dictionary<string, (int Bytes, long FirstSeenMs)> _buffers =
+        new Dictionary<string, (int, long)>(StringComparer.Ordinal);
+
+    public int CompletedFlushCount { get; private set; }
+
+    public long TotalBytesFlushed { get; private set; }
+
+    public TenantBatchCoalescer(int flushThresholdBytes, long maxAgeMs)
+    {
+        _flushThresholdBytes = flushThresholdBytes;
+        _maxAgeMs = maxAgeMs;
+    }
+
+    public void AppendEvent(string tenantId, int payloadBytes, long nowMs)
+    {
+        if (!_buffers.TryGetValue(tenantId, out (int Bytes, long FirstSeenMs) current))
+        {
+            current = (0, nowMs);
+        }
+
+        int updatedBytes = current.Bytes + payloadBytes;
+        if (updatedBytes >= _flushThresholdBytes || (nowMs - current.FirstSeenMs) >= _maxAgeMs)
+        {
+            CompletedFlushCount++;
+            TotalBytesFlushed += updatedBytes;
+            _buffers.Remove(tenantId);
+        }
+        else
+        {
+            _buffers[tenantId] = (updatedBytes, current.FirstSeenMs);
+        }
+    }
+}
+
+file sealed class DeficitRoundRobinScheduler<TPayload>
+{
+    private sealed class TenantQueue
+    {
+        public string TenantId { get; }
+        public int Quantum { get; }
+        public int Deficit { get; set; }
+        public Queue<(TPayload Item, int Cost)> Items { get; } = new Queue<(TPayload, int)>();
+
+        public TenantQueue(string tenantId, int quantum)
+        {
+            TenantId = tenantId;
+            Quantum = quantum;
+        }
+    }
+
+    private readonly Dictionary<string, TenantQueue> _queues = new Dictionary<string, TenantQueue>(StringComparer.Ordinal);
+    private readonly Queue<TenantQueue> _activeList = new Queue<TenantQueue>();
+
+    public void RegisterTenant(string tenantId, int weightQuantum)
+    {
+        _queues[tenantId] = new TenantQueue(tenantId, weightQuantum);
+    }
+
+    public void Enqueue(string tenantId, TPayload item, int workCost)
+    {
+        TenantQueue q = _queues[tenantId];
+        bool wasEmpty = q.Items.Count == 0;
+        q.Items.Enqueue((item, workCost));
+        if (wasEmpty)
+        {
+            _activeList.Enqueue(q);
+        }
+    }
+
+    public bool TryDequeueNext(out string? tenantId, out TPayload? item)
+    {
+        int activeCount = _activeList.Count;
+        for (int i = 0; i < activeCount; i++)
+        {
+            TenantQueue current = _activeList.Dequeue();
+            current.Deficit += current.Quantum;
+
+            if (current.Items.TryPeek(out (TPayload Item, int Cost) head) && head.Cost <= current.Deficit)
+            {
+                current.Items.Dequeue();
+                current.Deficit -= head.Cost;
+                if (current.Items.Count > 0)
+                {
+                    _activeList.Enqueue(current);
+                }
+                else
+                {
+                    current.Deficit = 0;
+                }
+
+                tenantId = current.TenantId;
+                item = head.Item;
+                return true;
+            }
+
+            if (current.Items.Count > 0)
+            {
+                _activeList.Enqueue(current);
+            }
+            else
+            {
+                current.Deficit = 0;
+            }
+        }
+
+        tenantId = null;
+        item = default;
+        return false;
+    }
+}
+```
+
+---
+
+## Section 22: Observability, Distributed Tracing, and SLO Engineering
+
+### Part A: Worked Questionnaire Answers
+
+1. **High-Cardinality Metrics Trap and Percentiles.** A Time-Series Database (`TSDB`) allocates an active in-memory index series per unique combination of label values ($\prod |L_i|$); adding `tenant_id` (`50K`) or `device_id` (`500M`) explodes active series into millions and OOM-kills the TSDB. Per-pod `p99` gauges cannot be averaged across pods because sample sizes and tail shapes differ; emit mergeable histograms or `t-digest` sketches instead. High-cardinality fields belong in **Columnar Wide Structured Events** (`Parquet / ClickHouse / ADX`).
+2. **`W3C TraceContext` and Asynchronous `Span Links`.** `traceparent` encodes `version (00) - trace_id (128-bit) - parent_span_id (64-bit) - trace_flags (8-bit)`. Asynchronous queue and batch-coalescing consumers use **`Span Links`** rather than `ChildOf` parent spans so queue wait times do not distort request latency waterfalls and a single coalesced batch flush can link back to hundreds of distinct producer traces.
+3. **Head-Based vs Tail-Based Sampling.** Head sampling flips a stateless coin at ingress (`0.1%`), dropping `99.9%` of rare downstream errors. Tail sampling forwards spans by **`Hash(TraceId)`** onto a stateful collector ring so all spans of one trace assemble on the same node, retaining `100%` of error or high-latency traces (capped by a per-signature Token Bucket during mass outages) and sampling normal traces at a low baseline rate.
+4. **SLI, SLO, Error Budget, and SLA.** **SLI**: quantitative ratio of good events to total valid events (`non-5xx / valid requests`). **SLO**: internal reliability target (`99.9%` over 30 days). **Error Budget**: $1 - \text{SLO}$ (`0.1%`), governing release velocity vs reliability freezes. **SLA**: external commercial contract with financial penalties, set looser than the internal SLO (`99.5%`) to provide an operational safety margin.
+5. **Error-Budget Burn Rate ($B$).** $B = \frac{\text{ObservedErrorRatio}}{1 - \text{SLO}}$. Against a `99.9%` SLO (`0.1%` budget), $B = 1.0\times$ is a `0.1%` error rate (exhausting the budget in 30 days), whereas $B = 14.4\times$ is a `1.44%` error rate, burning `2%` of the entire 30-day budget in **1 hour** (100% in 50 hours).
+6. **Paired Long + Short Windows (`1h AND 5m`).** Requiring the `1-hour` window ($B_{1\text{h}} \ge 14.4$) ensures material error budget was actually consumed before waking an engineer (high precision), while requiring the `5-minute` window ($B_{5\text{m}} \ge 14.4$) confirms the outage is still actively occurring right now so alerts clear within 5 minutes after rollback instead of lingering for 55 minutes.
+
+### Part B: Worked C# Solution (`Chapter22.cs`)
+
+```csharp
+namespace PrincipalEngineerDrills;
+
+[TestClass]
+public sealed class Chapter22
+{
+    [TestMethod]
+    public void Tail_based_trace_sampler_routes_same_trace_to_same_collector_and_retains_all_errors_and_outliers()
+    {
+        TailBasedTraceSampler sampler = new TailBasedTraceSampler(
+            slowLatencyThresholdMs: 200,
+            baselineSampleProbability: 0.0); // 0% baseline proves retention is purely error/latency-driven here
+
+        string traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        int collectorFromGateway = TailBasedTraceSampler.SelectCollectorNode(traceId, collectorCount: 16);
+        int collectorFromWorker = TailBasedTraceSampler.SelectCollectorNode(traceId, collectorCount: 16);
+        Assert.AreEqual(collectorFromGateway, collectorFromWorker);
+
+        TraceSpanRecord[] healthyFastTrace =
+        [
+            new TraceSpanRecord(traceId, "span-1", DurationMs: 12, IsError: false),
+            new TraceSpanRecord(traceId, "span-2", DurationMs: 8, IsError: false)
+        ];
+        Assert.IsFalse(sampler.ShouldRetainTrace(healthyFastTrace));
+
+        TraceSpanRecord[] downstreamErrorTrace =
+        [
+            new TraceSpanRecord(traceId, "span-1", DurationMs: 15, IsError: false),
+            new TraceSpanRecord(traceId, "span-2", DurationMs: 4, IsError: true)
+        ];
+        Assert.IsTrue(sampler.ShouldRetainTrace(downstreamErrorTrace));
+
+        TraceSpanRecord[] tailLatencyTrace =
+        [
+            new TraceSpanRecord(traceId, "span-1", DurationMs: 245, IsError: false),
+            new TraceSpanRecord(traceId, "span-2", DurationMs: 190, IsError: false)
+        ];
+        Assert.IsTrue(sampler.ShouldRetainTrace(tailLatencyTrace));
+    }
+
+    [TestMethod]
+    public void Multi_window_slo_burn_rate_alerts_during_active_outage_and_clears_promptly_after_recovery()
+    {
+        const double slo = 0.999; // 0.1% monthly error budget
+
+        // Active 5% error outage across both 1h (e.g., 6m into spike -> 0.5% 1h avg = 5x, or sustained 2% 1h avg = 20x) and 5m (5% = 50x)
+        (bool pageDuringOutage, double longBurnActive, double shortBurnActive) =
+            SloBurnRateEvaluator.EvaluateMultiWindowPage(
+                sloTarget: slo,
+                longWindowErrors: 2_000,
+                longWindowTotal: 100_000,
+                shortWindowErrors: 500,
+                shortWindowTotal: 10_000,
+                burnRateThreshold: 14.4);
+
+        Assert.IsTrue(pageDuringOutage);
+        Assert.AreEqual(20.0, longBurnActive, delta: 0.001);
+        Assert.AreEqual(50.0, shortBurnActive, delta: 0.001);
+
+        // 10 minutes after rollback: 1h window still holds the historical 2,000 errors (20x burn),
+        // but 5m confirmation window has 0 errors (0x burn) -> alert stops paging immediately!
+        (bool pageAfterRecovery, double longBurnRecovered, double shortBurnRecovered) =
+            SloBurnRateEvaluator.EvaluateMultiWindowPage(
+                sloTarget: slo,
+                longWindowErrors: 2_000,
+                longWindowTotal: 100_000,
+                shortWindowErrors: 0,
+                shortWindowTotal: 10_000,
+                burnRateThreshold: 14.4);
+
+        Assert.IsFalse(pageAfterRecovery);
+        Assert.AreEqual(20.0, longBurnRecovered, delta: 0.001);
+        Assert.AreEqual(0.0, shortBurnRecovered, delta: 0.001);
+    }
+}
+
+file readonly record struct TraceSpanRecord(
+    string TraceId,
+    string SpanId,
+    int DurationMs,
+    bool IsError);
+
+file sealed class TailBasedTraceSampler
+{
+    private readonly int _slowLatencyThresholdMs;
+    private readonly uint _baselineSampleCeiling;
+
+    public TailBasedTraceSampler(int slowLatencyThresholdMs, double baselineSampleProbability)
+    {
+        _slowLatencyThresholdMs = slowLatencyThresholdMs;
+        _baselineSampleCeiling = (uint)(baselineSampleProbability * uint.MaxValue);
+    }
+
+    public static int SelectCollectorNode(string traceId, int collectorCount)
+    {
+        uint hash = HashTraceId(traceId);
+        return (int)(hash % (uint)collectorCount);
+    }
+
+    public bool ShouldRetainTrace(ReadOnlySpan<TraceSpanRecord> completedTraceSpans)
+    {
+        if (completedTraceSpans.IsEmpty)
+        {
+            return false;
+        }
+
+        foreach (TraceSpanRecord span in completedTraceSpans)
+        {
+            if (span.IsError || span.DurationMs >= _slowLatencyThresholdMs)
+            {
+                return true;
+            }
+        }
+
+        uint hash = HashTraceId(completedTraceSpans[0].TraceId);
+        return hash < _baselineSampleCeiling;
+    }
+
+    private static uint HashTraceId(string traceId)
+    {
+        uint h = 2166136261u;
+        foreach (char c in traceId)
+        {
+            h ^= c;
+            h *= 16777619u;
+        }
+
+        return h;
+    }
+}
+
+file static class SloBurnRateEvaluator
+{
+    public static (bool ShouldPage, double LongBurnRate, double ShortBurnRate) EvaluateMultiWindowPage(
+        double sloTarget,
+        long longWindowErrors,
+        long longWindowTotal,
+        long shortWindowErrors,
+        long shortWindowTotal,
+        double burnRateThreshold = 14.4)
+    {
+        double errorBudget = 1.0 - sloTarget;
+        double longErrorRatio = longWindowTotal == 0 ? 0.0 : (double)longWindowErrors / longWindowTotal;
+        double shortErrorRatio = shortWindowTotal == 0 ? 0.0 : (double)shortWindowErrors / shortWindowTotal;
+
+        double longBurn = longErrorRatio / errorBudget;
+        double shortBurn = shortErrorRatio / errorBudget;
+
+        bool shouldPage = longBurn >= burnRateThreshold && shortBurn >= burnRateThreshold;
+        return (shouldPage, longBurn, shortBurn);
+    }
+}
+```
+
+---
+
+## Section 23: Production AI and Agentic Engineering Systems
+
+### Part A: Worked Questionnaire Answers
+
+1. **LLMs as bounded distributed components.** An LLM is high-latency (`1-30s`), non-deterministic, context-window-bounded, and vulnerable to prompt injection and parameter hallucination. Wrap it in **strict JSON Schema validation**, **bounded context pagination**, **grounded citations**, and **Read-Only vs Write-Authorized capability sandboxes**.
+2. **Model Context Protocol (`MCP`) primitives and transports.** An MCP Host/Client communicates with domain MCP Servers over `stdio` or `Streaming HTTP/SSE` using three primitives: **Resources** (URI-addressed read-only data), **Tools** (JSON-Schema-validated executable functions), and **Prompts** (parameterized workflow templates).
+3. **Four rules for hallucination-resistant MCP Tools.** (1) Expose domain-scoped tools with explicit, bounded parameters (`lookbackMinutes [1..120]`) rather than raw unbounded query strings; (2) return **actionable, self-correcting validation errors**; (3) enforce hard **output row/byte ceilings (`<= 20 KB`)** with pagination cursors; and (4) physically separate **Read-Only investigation tools/credentials** from mutating tools.
+4. **Agent-Ready Structured Knowledge Bases (`TSGs`).** Human wikis fail when fixed-token chunking separates preconditions from commands. Structure TSGs with (1) **YAML metadata frontmatter** (`service`, `error_codes`), (2) **explicit symptom-to-query decision trees** in code blocks, (3) **heading-aligned chunking with prepended breadcrumb/safety headers**, and (4) verification against the **Git repository and Code Graph**.
+5. **Hybrid Retrieval and Reciprocal Rank Fusion (`RRF`).** Dense vector embeddings capture conceptual paraphrases but blur exact hex codes (`0x80072EE2`) and method names; BM25 lexical search finds exact tokens but misses paraphrases; Code Graph traversal follows resolved `CALLS/IMPLEMENTS` edges. **RRF** combines rankings via $\text{RRF}(d) = \sum_{m} \frac{1}{k + \text{rank}_m(d)}$ ($k = 60$), requiring zero raw-score calibration and boosting consensus hits.
+6. **Spec-Driven Multi-Agent Workflows.** Coordinate parallel coding/review agents via (1) a written **Specification & Task Dependency DAG**, (2) an **isolated Git Worktree per agent (`git worktree add`)** to prevent filesystem/build contention, (3) **automated verification gates (`build + test + format + docs + PR review`)**, and (4) **durable Session Checkpoints** at verified boundaries.
+
+### Part B: Worked C# Solution (`Chapter23.cs`)
+
+```csharp
+namespace PrincipalEngineerDrills;
+
+[TestClass]
+public sealed class Chapter23
+{
+    [TestMethod]
+    public void Mcp_tool_schema_gatekeeper_rejects_mutating_calls_from_readonly_agents_and_catches_hallucinated_args()
+    {
+        McpToolSchemaGatekeeper queryTool = new McpToolSchemaGatekeeper(
+            toolName: "query_stamp_telemetry",
+            isMutatingTool: false,
+            specs: [new McpToolParameterSpec("lookbackMinutes", Required: true, MinIntValue: 1, MaxIntValue: 120)]);
+
+        McpToolSchemaGatekeeper deleteTool = new McpToolSchemaGatekeeper(
+            toolName: "delete_stamp_deployment",
+            isMutatingTool: true,
+            specs: [new McpToolParameterSpec("deploymentId", Required: true)]);
+
+        // 1. Read-only agent blocked from calling mutating tool:
+        (bool mutatingAllowed, string? mutatingErr) = deleteTool.ValidateToolCall(
+            new Dictionary<string, int> { ["deploymentId"] = 10 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(mutatingAllowed);
+        StringAssert.Contains(mutatingErr, "SecurityDenied");
+
+        // 2. Hallucinated parameter rejected:
+        (bool hallucinatedAllowed, string? hallucinatedErr) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 30, ["inventedParam"] = 1 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(hallucinatedAllowed);
+        StringAssert.Contains(hallucinatedErr, "HallucinatedParameter");
+
+        // 3. Out-of-bounds parameter rejected with self-correcting guidance:
+        (bool unboundedAllowed, string? unboundedErr) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 10_000 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(unboundedAllowed);
+        StringAssert.Contains(unboundedErr, "OutOfBounds");
+
+        // 4. Valid bounded call succeeds:
+        (bool validAllowed, _) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 60 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsTrue(validAllowed);
+    }
+
+    [TestMethod]
+    public void Reciprocal_rank_fusion_ranks_consensus_document_above_single_retriever_outlier()
+    {
+        // Doc-B is #1 in lexical BM25, but #5 in semantic search (1/61 + 1/65 = 0.03178).
+        // Doc-C is #5 in lexical BM25, and #1 in semantic search (1/65 + 1/61 = 0.03178).
+        // Doc-A is #2 in BOTH lexical BM25 and semantic search (2/62 = 0.03226) -> Consensus winner!
+        string[] lexicalRanking = ["doc-B", "doc-A", "doc-D", "doc-E", "doc-C"];
+        string[] semanticRanking = ["doc-C", "doc-A", "doc-D", "doc-E", "doc-B"];
+
+        IReadOnlyList<(string DocId, double RrfScore)> fused = HybridRrfRetriever.FuseRankedLists(
+            lexicalRanking,
+            semanticRanking,
+            k: 60);
+
+        Assert.AreEqual("doc-A", fused[0].DocId);
+        Assert.AreEqual(2.0 / 62.0, fused[0].RrfScore, 0.00001);
+    }
+}
+
+file sealed record McpToolParameterSpec(
+    string Name,
+    bool Required,
+    int? MinIntValue = null,
+    int? MaxIntValue = null);
+
+file sealed class McpToolSchemaGatekeeper
+{
+    private readonly string _toolName;
+    private readonly bool _isMutatingTool;
+    private readonly Dictionary<string, McpToolParameterSpec> _paramSpecs =
+        new Dictionary<string, McpToolParameterSpec>(StringComparer.Ordinal);
+
+    public McpToolSchemaGatekeeper(string toolName, bool isMutatingTool, IEnumerable<McpToolParameterSpec> specs)
+    {
+        _toolName = toolName;
+        _isMutatingTool = isMutatingTool;
+        foreach (McpToolParameterSpec spec in specs)
+        {
+            _paramSpecs[spec.Name] = spec;
+        }
+    }
+
+    public (bool IsValid, string? ErrorMessage) ValidateToolCall(
+        IReadOnlyDictionary<string, int> intArgs,
+        bool callerIsReadOnlyAgent)
+    {
+        if (callerIsReadOnlyAgent && _isMutatingTool)
+        {
+            return (false, $"SecurityDenied: Tool '{_toolName}' is a mutating tool and cannot be invoked by a read-only agent.");
+        }
+
+        foreach (string argName in intArgs.Keys)
+        {
+            if (!_paramSpecs.ContainsKey(argName))
+            {
+                return (false, $"HallucinatedParameter: Unknown argument '{argName}' for tool '{_toolName}'.");
+            }
+        }
+
+        foreach (McpToolParameterSpec spec in _paramSpecs.Values)
+        {
+            if (!intArgs.TryGetValue(spec.Name, out int val))
+            {
+                if (spec.Required)
+                {
+                    return (false, $"MissingRequiredParameter: '{spec.Name}' is required for tool '{_toolName}'.");
+                }
+
+                continue;
+            }
+
+            if (spec.MinIntValue.HasValue && val < spec.MinIntValue.Value)
+            {
+                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be >= {spec.MinIntValue.Value}.");
+            }
+
+            if (spec.MaxIntValue.HasValue && val > spec.MaxIntValue.Value)
+            {
+                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be <= {spec.MaxIntValue.Value}.");
+            }
+        }
+
+        return (true, null);
+    }
+}
+
+file static class HybridRrfRetriever
+{
+    public static IReadOnlyList<(string DocId, double RrfScore)> FuseRankedLists(
+        IReadOnlyList<string> lexicalRankedDocIds,
+        IReadOnlyList<string> semanticRankedDocIds,
+        int k = 60)
+    {
+        Dictionary<string, double> scores = new Dictionary<string, double>(StringComparer.Ordinal);
+
+        for (int i = 0; i < lexicalRankedDocIds.Count; i++)
+        {
+            string docId = lexicalRankedDocIds[i];
+            int rank = i + 1;
+            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
+        }
+
+        for (int i = 0; i < semanticRankedDocIds.Count; i++)
+        {
+            string docId = semanticRankedDocIds[i];
+            int rank = i + 1;
+            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
+        }
+
+        return scores
+            .Select(static kvp => (DocId: kvp.Key, RrfScore: kvp.Value))
+            .OrderByDescending(static item => item.RrfScore)
+            .ThenBy(static item => item.DocId, StringComparer.Ordinal)
+            .ToList();
+    }
+}
+```
+
+---
+
+## Section 24: Trees, Tries, and Spatial Indexing
 
 ### Part A: Worked Questionnaire Answers
 
@@ -3136,13 +4135,13 @@ file static class CapacityMath
 5. **Why 1D B+Trees fail on 2D boxes and how Quad-Trees solve it.** In a composite B+Tree on `(Latitude, Longitude)`, once `Latitude` is queried with a `BETWEEN` range, `Longitude` is unsorted across the slice, forcing a global latitude band scan. A **Point Quad-Tree** recursively subdivides 2D rectangles into `NW, NE, SW, SE` quadrants when leaf capacity $C$ is exceeded, pruning any quadrant whose bounding box does not intersect `queryBox` in $O(1)$.
 6. **Geohashes and the 9-cell neighbor rule.** A Geohash interleaves bisected longitude and latitude bits into a Base-32 string so shared prefixes correspond to nested Quad-Tree cells, turning 2D searches into 1D prefix queries. Because two points 10 meters apart across a quadrant boundary (like the Prime Meridian) have different prefixes, a proximity search must query the **target cell plus its 8 surrounding neighbor cells (9 cells total)**.
 
-### Part B: Worked C# Solution (`Chapter19.cs`)
+### Part B: Worked C# Solution (`Chapter24.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter19
+public sealed class Chapter24
 {
     [TestMethod]
     public void Avl_tree_maintains_logarithmic_height_on_sorted_insertions_and_finds_inorder_successor()
@@ -3655,7 +4654,7 @@ file sealed class QuadTree
 
 ---
 
-## Section 20: Hash Tables, Heaps, and Graphs
+## Section 25: Hash Tables, Heaps, and Graphs
 
 ### Part A: Worked Questionnaire Answers
 
@@ -3663,16 +4662,16 @@ file sealed class QuadTree
 2. **Tombstones and Robin Hood Hashing.** In Open Addressing, deleting a key cannot mark the slot `EMPTY` because keys inserted later in the same probe chain would become unreachable; instead, `Remove` marks the slot as a **`TOMBSTONE`**, which `TryGet` steps over and `Put` reuses. **Robin Hood Hashing** tracks each entry's Probe Sequence Length (`PSL`); during `Put`, if the incoming key has probed further from its home bucket than the current slot's occupant (`psl > slot.Psl`), they swap places, equalizing probe lengths.
 3. **Hash-Flooding DoS and SipHash.** If an attacker crafts 50,000 request keys that all collide to the same hash bucket, insertion degrades from $O(N)$ to $O(N^2)$ comparisons, freezing the CPU. Initializing the hash function with a per-process cryptographic random seed (or using keyed **SipHash-2-4**) prevents attackers from predicting collisions.
 4. **Circular Ring Buffers, Binary/4-ary Heap indexing, and $O(N)$ Floyd's `Heapify`.** A **Circular Ring Buffer** (`.NET Queue<T>` and `BoundedChannel<T>`) stores items in a flat `T[]` array with `_head` and `_tail` indices advancing via `(idx + 1) & (capacity - 1)` (when capacity is a power of two) for $O(1)$ zero-allocation FIFO operations. In a Binary Heap at 0-based index `i`: `Parent = (i - 1) / 2`, `Left = 2i + 1`, `Right = 2i + 2` (or `4i + 1..4` in `.NET PriorityQueue<TElement, TPriority>`'s 4-ary heap). Floyd's bottom-up `Heapify` runs `SiftDown` from `N/2 - 1` down to `0` in $\sum \frac{N}{2^{h+1}} h = O(N)$ time.
-5. **Classic Sorts (`Selection`, `Bubble`, `Insertion`, `Merge`, `QuickSort`) and External $K$-Way Merge Sort.** **Selection Sort** takes $\Theta(N^2)$ comparisons and $\le N - 1$ swaps; **Bubble Sort** swaps adjacent inversions with an early-exit `swapped` flag ($O(N)$ on sorted input); **Insertion Sort** shifts larger elements right in $O(N + I)$ time (used for partitions $\le 16$ inside `.NET Span<T>.Sort()`'s **IntroSort** alongside QuickSort and HeapSort); **Merge Sort** guarantees stable $\Theta(N \log N)$ via an auxiliary merge buffer (`Enumerable.OrderBy`); **QuickSort** partitions in place in $O(N \log N)$ average time. **External $K$-Way Merge Sort** sorts `4 GB` chunks into $K = 2{,}500$ run files on disk and merges them via a **Min-Heap of size $K$**.
+5. **Production Sorts (`Insertion`, `Merge`, `QuickSort` / `IntroSort`) and External $K$-Way Merge Sort.** **Insertion Sort** shifts larger elements right in $O(N + I)$ time with zero allocations (used as the small-partition finisher $\le 16$ inside **IntroSort** alongside QuickSort and HeapSort); **Merge Sort** guarantees stable $\Theta(N \log N)$ via an auxiliary merge buffer; **QuickSort** partitions in place in $O(N \log N)$ average time with strong L1 cache locality, while **IntroSort** switches to HeapSort if recursion depth exceeds $2 \log_2 N$ to guarantee $O(N \log N)$ worst-case bounds. **External $K$-Way Merge Sort** sorts `4 GB` chunks into $K = 2{,}500$ run files on disk and merges them via a **Min-Heap of size $K$**.
 6. **Graph Cycle Detection, Topological Sort, Shortest Paths, and Union-Find.** **3-Color DFS** (`White = Unvisited`, `Gray = Visiting on recursion stack`, `Black = Explored`) detects a directed cycle iff an edge points to a `Gray` vertex. **Kahn's Algorithm** tracks `InDegree[]` and processes `InDegree == 0` vertices via a BFS queue, detecting a cycle if `order.Count < V`. Use **BFS** for unweighted shortest paths, **Dijkstra** (using lazy deletion `if (d > dist[u]) continue;` with `.NET PriorityQueue`) / **A\*** for non-negative weighted shortest paths, **Bellman-Ford** for negative edge weights, and **Union-Find** for dynamic connected components and Kruskal's MST.
 
-### Part B: Worked C# Solution (`Chapter20.cs`)
+### Part B: Worked C# Solution (`Chapter25.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter20
+public sealed class Chapter25
 {
     [TestMethod]
     public void Robin_hood_hash_table_preserves_lookup_across_tombstone_deletions()
@@ -3748,29 +4747,21 @@ public sealed class Chapter20
     }
 
     [TestMethod]
-    public void Classic_sorting_algorithms_and_ring_buffer_and_prefix_sum_drills_produce_exact_results()
+    public void Production_sorting_algorithms_and_ring_buffer_and_prefix_sum_drills_produce_exact_results()
     {
         int[] expected = [2, 5, 9, 12, 23, 34, 41, 78];
 
         int[] a1 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.SelectionSort(a1);
+        SortingAlgorithms.InsertionSort(a1);
         CollectionAssert.AreEqual(expected, a1);
 
         int[] a2 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.InsertionSort(a2);
+        SortingAlgorithms.MergeSort(a2);
         CollectionAssert.AreEqual(expected, a2);
 
         int[] a3 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.BubbleSort(a3);
+        SortingAlgorithms.QuickSort(a3);
         CollectionAssert.AreEqual(expected, a3);
-
-        int[] a4 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.MergeSort(a4);
-        CollectionAssert.AreEqual(expected, a4);
-
-        int[] a5 = [34, 12, 78, 2, 41, 9, 23, 5];
-        SortingAlgorithms.QuickSort(a5);
-        CollectionAssert.AreEqual(expected, a5);
 
         Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([4, 2, -3, 1, 6], targetSum: 0));
         Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([1, 4, 20, 3, 10, 5], targetSum: 33));
@@ -4019,23 +5010,6 @@ file static class GraphAlgorithms
 
 file static class SortingAlgorithms
 {
-    public static void SelectionSort(Span<int> a)
-    {
-        for (int i = 0; i < a.Length - 1; i++)
-        {
-            int min = i;
-            for (int j = i + 1; j < a.Length; j++)
-            {
-                if (a[j] < a[min])
-                {
-                    min = j;
-                }
-            }
-
-            (a[i], a[min]) = (a[min], a[i]);
-        }
-    }
-
     public static void InsertionSort(Span<int> a)
     {
         for (int i = 1; i < a.Length; i++)
@@ -4049,27 +5023,6 @@ file static class SortingAlgorithms
             }
 
             a[j] = v;
-        }
-    }
-
-    public static void BubbleSort(Span<int> a)
-    {
-        for (int i = 0; i < a.Length - 1; i++)
-        {
-            bool swapped = false;
-            for (int j = a.Length - 1; j > i; j--)
-            {
-                if (a[j] < a[j - 1])
-                {
-                    (a[j - 1], a[j]) = (a[j], a[j - 1]);
-                    swapped = true;
-                }
-            }
-
-            if (!swapped)
-            {
-                break;
-            }
         }
     }
 
@@ -4295,7 +5248,7 @@ file sealed class DisjointSet
 
 ---
 
-## Section 21: Dynamic Programming, Greedy Algorithms, and Coding Patterns
+## Section 26: Dynamic Programming, Greedy Algorithms, and Coding Patterns
 
 ### Part A: Worked Questionnaire Answers
 
@@ -4306,13 +5259,13 @@ file sealed class DisjointSet
 5. **Two Heaps and $K$-Way Merge.** **Two Heaps** keeps a **Max-Heap** of the smaller half and a **Min-Heap** of the larger half balanced within 1 element (`O(log N)` insert, `O(1)` median at the heap roots). **$K$-Way Merge** pushes the head of each of the $K$ sorted streams into a Min-Heap of size $K$, popping the minimum and pushing its successor in $O(N \log K)$ time.
 6. **Monotonic Stack $O(N)$ amortization and Binary Search on Answer.** In a **Monotonic Decreasing Stack**, each of the $N$ indices is pushed once and popped at most once across the entire loop ($\le 2N$ total stack operations = **$O(N)$ amortized time**). **Binary Search on the Answer Space** applies whenever a boolean feasibility check `CanAchieve(mid)` is monotonic over `[low, high]`, finding the optimal threshold in $O(\log(\text{Range}))$ evaluations.
 
-### Part B: Worked C# Solution (`Chapter21.cs`)
+### Part B: Worked C# Solution (`Chapter26.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter21
+public sealed class Chapter26
 {
     [TestMethod]
     public void One_dimensional_zero_one_knapsack_maximizes_profit_and_greedy_fails_on_indivisible_items()
@@ -4550,549 +5503,7 @@ file sealed class StreamingMedianTracker
 
 ---
 
-## Section 22: Control Plane vs Data Plane and Cell-Based Architectures
-
-### Part A: Worked Questionnaire Answers
-
-1. **Control Plane vs Data Plane and the Multiplication Rule.** The **Control Plane** handles low-QPS (`10-5,000 RPS`), strongly consistent (`PC/EC`) CRUD, policy authoring, and orchestration at a `99.9%` SLA. The **Data Plane** handles high-QPS (`100K-10M+ RPS`), ultra-low-latency (`PA/EL`) runtime execution at a `99.999%` SLA. Because sequential dependency availability multiplies ($A_{\text{total}} = \prod a_i$), a `99.999%` Data Plane that makes a synchronous hot-path call to a `99.9%` Control Plane drops its effective availability to at most `99.9%`.
-2. **Static Stability and hidden coupling.** A Data Plane is **statically stable** if it continues operating at 100% capacity using already-held local state when the Control Plane is completely unreachable. Three hidden couplings that violate static stability are: (1) falling back to a Control Plane HTTP call on a local cache miss or pod restart, (2) checking a central Control Plane feature-flag service on the request path, and (3) relying on the Control Plane to renew short-lived runtime credentials every few minutes.
-3. **Zero-Dependency Stamp Data Plane pattern.** The Control Plane periodically compacts active policies into an immutable **Baseline Snapshot Blob** (`snapshot-v10400`) in stamp-local object storage and streams real-time mutations into a **stamp-local Incremental Change Queue** (`delta-v10401...`). A booting Data Plane pod reads the local baseline snapshot, replays local queue deltas with `SequenceVersion > SnapshotVersion`, pre-compiles the rules, and publishes the catalog via an atomic reference swap.
-4. **Why both monotonicity guards are mandatory during hydration.** Because snapshot writing and queue delivery are asynchronous, the queue contains historical events (`v <= SnapshotVersion`) already folded into the snapshot, and queue retries can deliver older events out of order after newer events. Checking both `delta.SequenceVersion <= baselineSnapshot.SnapshotVersion` and `existing.Version >= delta.SequenceVersion` guarantees idempotent, monotonic convergence.
-5. **Cell-Based Architectures, Shuffle Sharding, and Safe Rollouts.** A **Cell (Deployment Stamp)** has (1) zero cross-cell runtime state sharing, (2) a fixed, load-tested maximum capacity ceiling, (3) one-cell-at-a-time canary progression, and (4) a thin stateless cell router. Assigning each tenant $k = 4$ workers out of $N = 100$ via **Shuffle Sharding** creates $\binom{100}{4} = 3{,}921{,}225$ virtual shards, reducing complete co-tenant overlap to $1 / 3{,}921{,}225 \approx 0.0000255\%$. Rollouts progress across concentric rings with dual bake-time and sample-size health gates, backed by an **out-of-band Emergency Kill-Switch** that halts discovery, download tokens, and pre-commit client checks in seconds.
-6. **Public REST API and Multi-Language SDK governance.** (1) Author explicit versioned **OpenAPI** contracts first (`?api-version=YYYY-MM-DD`); (2) require **`Idempotency-Key`** headers on mutating `POST`s; (3) return **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** for Long-Running Operations (`> 1-2s`); and (4) use opaque **continuation tokens** instead of `OFFSET/LIMIT`, generating idiomatic SDKs (`C#, Java, Python, Go, TypeScript`) with built-in retry, LRO polling, and async paging iterators.
-
-### Part B: Worked C# Solution (`Chapter22.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter22
-{
-    [TestMethod]
-    public void Zero_dependency_stamp_cache_hydrates_snapshot_and_reconciles_overlapping_change_queue_deltas_monotonically()
-    {
-        PolicySnapshot baseline = new PolicySnapshot(
-            SnapshotVersion: 500,
-            Rules:
-            [
-                new PolicyRule("pol-1", Version: 490, CompiledExpression: "sku == 'pro'"),
-                new PolicyRule("pol-2", Version: 500, CompiledExpression: "region == 'eu'")
-            ]);
-
-        // Out-of-order and overlapping queue events around snapshot boundary 500:
-        PolicyDeltaEvent[] deltas =
-        [
-            new PolicyDeltaEvent(SequenceVersion: 498, DeltaOperation.Upsert, "pol-1", "stale-before-snapshot"),
-            new PolicyDeltaEvent(SequenceVersion: 502, DeltaOperation.Upsert, "pol-3", "os >= 10"),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-2", null),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-3", null) // Older than 502!
-        ];
-
-        StampDataPlaneCache stampCache = new StampDataPlaneCache();
-        stampCache.HydrateAndApplyDeltas(baseline, deltas);
-
-        Assert.AreEqual(502L, stampCache.CurrentCatalogVersion);
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-1", out PolicyRule? p1) && p1 is not null && p1.CompiledExpression == "sku == 'pro'");
-        Assert.IsFalse(stampCache.TryGetPolicy("pol-2", out _));
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-3", out PolicyRule? p3) && p3 is not null && p3.Version == 502);
-    }
-
-    [TestMethod]
-    public void Shuffle_sharding_allocates_distinct_endpoints_and_reduces_full_overlap_combinatorially()
-    {
-        long virtualShardCombinations = ShuffleShardAllocator.CountVirtualShardCombinations(totalNodes: 100, endpointsPerTenant: 4);
-        Assert.AreEqual(3_921_225L, virtualShardCombinations);
-
-        int[] shardA = ShuffleShardAllocator.AssignEndpoints("tenant-alpha", totalNodes: 100, endpointsPerTenant: 4);
-        int[] shardB = ShuffleShardAllocator.AssignEndpoints("tenant-bravo", totalNodes: 100, endpointsPerTenant: 4);
-
-        Assert.HasCount(4, shardA.Distinct().ToArray());
-        Assert.HasCount(4, shardB.Distinct().ToArray());
-        CollectionAssert.AreNotEqual(shardA, shardB);
-    }
-}
-
-file enum DeltaOperation : byte
-{
-    Upsert = 1,
-    Delete = 2
-}
-
-file sealed record PolicyRule(string PolicyId, long Version, string CompiledExpression);
-
-file sealed record PolicySnapshot(long SnapshotVersion, IReadOnlyList<PolicyRule> Rules);
-
-file sealed record PolicyDeltaEvent(
-    long SequenceVersion,
-    DeltaOperation Operation,
-    string PolicyId,
-    string? CompiledExpression);
-
-file sealed class StampDataPlaneCache
-{
-    private Dictionary<string, PolicyRule> _activeRules = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
-
-    public long CurrentCatalogVersion { get; private set; }
-
-    public bool TryGetPolicy(string policyId, out PolicyRule? rule)
-    {
-        return _activeRules.TryGetValue(policyId, out rule);
-    }
-
-    public void HydrateAndApplyDeltas(PolicySnapshot baselineSnapshot, IEnumerable<PolicyDeltaEvent> deltaQueue)
-    {
-        Dictionary<string, PolicyRule> state = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
-        long highestVersion = baselineSnapshot.SnapshotVersion;
-
-        foreach (PolicyRule rule in baselineSnapshot.Rules)
-        {
-            state[rule.PolicyId] = rule;
-            if (rule.Version > highestVersion)
-            {
-                highestVersion = rule.Version;
-            }
-        }
-
-        foreach (PolicyDeltaEvent delta in deltaQueue.OrderBy(static d => d.SequenceVersion))
-        {
-            if (delta.SequenceVersion <= baselineSnapshot.SnapshotVersion)
-            {
-                continue;
-            }
-
-            if (state.TryGetValue(delta.PolicyId, out PolicyRule? existing) &&
-                existing.Version >= delta.SequenceVersion)
-            {
-                continue;
-            }
-
-            if (delta.Operation == DeltaOperation.Delete)
-            {
-                state.Remove(delta.PolicyId);
-            }
-            else if (delta.Operation == DeltaOperation.Upsert && delta.CompiledExpression is not null)
-            {
-                state[delta.PolicyId] = new PolicyRule(delta.PolicyId, delta.SequenceVersion, delta.CompiledExpression);
-            }
-
-            if (delta.SequenceVersion > highestVersion)
-            {
-                highestVersion = delta.SequenceVersion;
-            }
-        }
-
-        _activeRules = state;
-        CurrentCatalogVersion = highestVersion;
-    }
-}
-
-file static class ShuffleShardAllocator
-{
-    public static long CountVirtualShardCombinations(int totalNodes, int endpointsPerTenant)
-    {
-        long result = 1;
-        for (int i = 1; i <= endpointsPerTenant; i++)
-        {
-            result = result * (totalNodes - i + 1) / i;
-        }
-
-        return result;
-    }
-
-    public static int[] AssignEndpoints(string tenantId, int totalNodes, int endpointsPerTenant)
-    {
-        List<int> assigned = new List<int>(endpointsPerTenant);
-        uint salt = 0;
-
-        while (assigned.Count < endpointsPerTenant)
-        {
-            uint h = 2166136261u ^ salt;
-            foreach (char c in tenantId)
-            {
-                h ^= c;
-                h *= 16777619u;
-            }
-
-            int candidate = (int)(h % (uint)totalNodes);
-            if (!assigned.Contains(candidate))
-            {
-                assigned.Add(candidate);
-            }
-
-            salt += 0x9E3779B9u;
-        }
-
-        assigned.Sort();
-        return assigned.ToArray();
-    }
-}
-```
-
----
-
-## Section 23: Multi-Tenant Isolation and Noisy-Neighbor Economics
-
-### Part A: Worked Questionnaire Answers
-
-1. **The Four-Tier Multi-Tenancy Isolation Spectrum.** (1) **Shared Pool**: shared compute and shared DB tables partitioned logically by `TenantId` (lowest COGS, highest noisy-neighbor risk); (2) **Pod/Stamp-Partitioned**: shared cell compute with dedicated DB shards/topics for large tenants; (3) **Provider-Hosted Silo**: dedicated cluster per customer inside the SaaS provider's cloud subscription; and (4) **Customer-Hosted (`BYOA / Managed Resource Group`)**: SaaS Control Plane orchestrates Data Plane compute and storage provisioned directly inside the **customer's own cloud account/subscription**.
-2. **Why Customer-Hosted (`BYOA / MRG`) solves sovereignty, noisy neighbors, and COGS.** Customer data and compliance logs remain physically inside the customer's account encrypted with **Customer-Managed Keys (`CMK`)**; evaluation containers consume only that customer's subscription quota (zero cross-tenant noisy neighbors); and cloud compute/storage I/O bills directly to the customer's cloud invoice (100% direct COGS attribution).
-3. **Cross-Boundary Delegation and Asynchronous Provisioning.** The customer deploys an onboarding template granting scoped RBAC on the managed resource boundary to the Control Plane's **Managed Identity (OIDC Federation)** with zero stored secrets. The Control Plane drives an idempotent, asynchronous **`HTTP 202` Reconciliation Saga** to provision and update resources inside the customer boundary.
-4. **Physics of Multi-Tenant Fan-Out Throughput Collapse.** When a `20 MB` input blob spans **200 tenants** (`~100 KB/tenant`) instead of 1 tenant, a naive worker performs **200 separate object-store flushes** (`200 * 25 ms = 5 seconds` of pure network/metadata latency overhead), allocates 200 concurrent compression buffers on the Large Object Heap (`LOH`), and contends on 200 partition locks, dropping single-worker throughput by 85–90%.
-5. **Eliminating Fan-Out Amplification via Batch Coalescing.** Combine (1) **Claim-Check byte-range splitting** across parallel workers, (2) **in-memory tenant batch coalescing** (buffering small-tenant events across blobs until reaching `16-64 MB` or a staleness SLA before flushing), and (3) **`ArrayPool<byte>` memory pooling**. To prevent data loss if a pod crashes before flushing its RAM buffer, **never commit the upstream Kafka/Event Hub offset until the coalesced batch is durably flushed to object storage**.
-6. **Noisy-Neighbor Defense (`Stratified Tiers + Token Buckets + DRR`).** Separate Small, Medium, and Mega-Tenants into stratified worker pools, enforce per-tenant **Token Buckets** at the edge (`HTTP 429`), and schedule shared workers via **Deficit Round-Robin (`DRR`)**, where each active tenant queue receives a `Quantum` credit per round so a mega-tenant with 10,000 queued items cannot block a quiet tenant with 1 item.
-
-### Part B: Worked C# Solution (`Chapter23.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter23
-{
-    [TestMethod]
-    public void Tenant_batch_coalescer_eliminates_per_blob_fanout_flush_amplification()
-    {
-        TenantBatchCoalescer coalescer = new TenantBatchCoalescer(flushThresholdBytes: 1_000, maxAgeMs: 60_000);
-
-        // Simulate 10 mixed blobs, each containing 50 small tenants (100 bytes per tenant per blob).
-        // Naive flushing would perform 10 * 50 = 500 small flushes!
-        // Coalescing until 1,000 bytes performs only 50 flushes total (a 10x reduction in I/O calls).
-        for (int blobIdx = 0; blobIdx < 10; blobIdx++)
-        {
-            for (int t = 0; t < 50; t++)
-            {
-                coalescer.AppendEvent($"tenant-{t}", payloadBytes: 100, nowMs: blobIdx * 1_000);
-            }
-        }
-
-        Assert.AreEqual(50, coalescer.CompletedFlushCount);
-        Assert.AreEqual(50_000L, coalescer.TotalBytesFlushed);
-    }
-
-    [TestMethod]
-    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
-    {
-        DeficitRoundRobinScheduler<string> scheduler = new DeficitRoundRobinScheduler<string>();
-        scheduler.RegisterTenant("mega-tenant", weightQuantum: 100);
-        scheduler.RegisterTenant("small-hospital", weightQuantum: 100);
-
-        for (int i = 0; i < 50; i++)
-        {
-            scheduler.Enqueue("mega-tenant", $"mega-job-{i}", workCost: 100);
-        }
-
-        scheduler.Enqueue("small-hospital", "urgent-patch", workCost: 100);
-
-        Assert.IsTrue(scheduler.TryDequeueNext(out string? firstTenant, out _));
-        Assert.AreEqual("mega-tenant", firstTenant);
-
-        // On the very next quantum, small-hospital is served immediately instead of waiting behind 49 mega-tenant jobs!
-        Assert.IsTrue(scheduler.TryDequeueNext(out string? secondTenant, out string? secondPayload));
-        Assert.AreEqual("small-hospital", secondTenant);
-        Assert.AreEqual("urgent-patch", secondPayload);
-    }
-}
-
-file sealed class TenantBatchCoalescer
-{
-    private readonly int _flushThresholdBytes;
-    private readonly long _maxAgeMs;
-    private readonly Dictionary<string, (int Bytes, long FirstSeenMs)> _buffers =
-        new Dictionary<string, (int, long)>(StringComparer.Ordinal);
-
-    public int CompletedFlushCount { get; private set; }
-
-    public long TotalBytesFlushed { get; private set; }
-
-    public TenantBatchCoalescer(int flushThresholdBytes, long maxAgeMs)
-    {
-        _flushThresholdBytes = flushThresholdBytes;
-        _maxAgeMs = maxAgeMs;
-    }
-
-    public void AppendEvent(string tenantId, int payloadBytes, long nowMs)
-    {
-        if (!_buffers.TryGetValue(tenantId, out (int Bytes, long FirstSeenMs) current))
-        {
-            current = (0, nowMs);
-        }
-
-        int updatedBytes = current.Bytes + payloadBytes;
-        if (updatedBytes >= _flushThresholdBytes || (nowMs - current.FirstSeenMs) >= _maxAgeMs)
-        {
-            CompletedFlushCount++;
-            TotalBytesFlushed += updatedBytes;
-            _buffers.Remove(tenantId);
-        }
-        else
-        {
-            _buffers[tenantId] = (updatedBytes, current.FirstSeenMs);
-        }
-    }
-}
-
-file sealed class DeficitRoundRobinScheduler<TPayload>
-{
-    private sealed class TenantQueue
-    {
-        public string TenantId { get; }
-        public int Quantum { get; }
-        public int Deficit { get; set; }
-        public Queue<(TPayload Item, int Cost)> Items { get; } = new Queue<(TPayload, int)>();
-
-        public TenantQueue(string tenantId, int quantum)
-        {
-            TenantId = tenantId;
-            Quantum = quantum;
-        }
-    }
-
-    private readonly Dictionary<string, TenantQueue> _queues = new Dictionary<string, TenantQueue>(StringComparer.Ordinal);
-    private readonly Queue<TenantQueue> _activeList = new Queue<TenantQueue>();
-
-    public void RegisterTenant(string tenantId, int weightQuantum)
-    {
-        _queues[tenantId] = new TenantQueue(tenantId, weightQuantum);
-    }
-
-    public void Enqueue(string tenantId, TPayload item, int workCost)
-    {
-        TenantQueue q = _queues[tenantId];
-        bool wasEmpty = q.Items.Count == 0;
-        q.Items.Enqueue((item, workCost));
-        if (wasEmpty)
-        {
-            _activeList.Enqueue(q);
-        }
-    }
-
-    public bool TryDequeueNext(out string? tenantId, out TPayload? item)
-    {
-        int activeCount = _activeList.Count;
-        for (int i = 0; i < activeCount; i++)
-        {
-            TenantQueue current = _activeList.Dequeue();
-            current.Deficit += current.Quantum;
-
-            if (current.Items.TryPeek(out (TPayload Item, int Cost) head) && head.Cost <= current.Deficit)
-            {
-                current.Items.Dequeue();
-                current.Deficit -= head.Cost;
-                if (current.Items.Count > 0)
-                {
-                    _activeList.Enqueue(current);
-                }
-                else
-                {
-                    current.Deficit = 0;
-                }
-
-                tenantId = current.TenantId;
-                item = head.Item;
-                return true;
-            }
-
-            if (current.Items.Count > 0)
-            {
-                _activeList.Enqueue(current);
-            }
-            else
-            {
-                current.Deficit = 0;
-            }
-        }
-
-        tenantId = null;
-        item = default;
-        return false;
-    }
-}
-```
-
----
-
-## Section 24: Production AI and Agentic Engineering Systems
-
-### Part A: Worked Questionnaire Answers
-
-1. **LLMs as bounded distributed components.** An LLM is high-latency (`1-30s`), non-deterministic, context-window-bounded, and vulnerable to prompt injection and parameter hallucination. Wrap it in **strict JSON Schema validation**, **bounded context pagination**, **grounded citations**, and **Read-Only vs Write-Authorized capability sandboxes**.
-2. **Model Context Protocol (`MCP`) primitives and transports.** An MCP Host/Client communicates with domain MCP Servers over `stdio` or `Streaming HTTP/SSE` using three primitives: **Resources** (URI-addressed read-only data), **Tools** (JSON-Schema-validated executable functions), and **Prompts** (parameterized workflow templates).
-3. **Four rules for hallucination-resistant MCP Tools.** (1) Expose domain-scoped tools with explicit, bounded parameters (`lookbackMinutes [1..120]`) rather than raw unbounded query strings; (2) return **actionable, self-correcting validation errors**; (3) enforce hard **output row/byte ceilings (`<= 20 KB`)** with pagination cursors; and (4) physically separate **Read-Only investigation tools/credentials** from mutating tools.
-4. **Agent-Ready Structured Knowledge Bases (`TSGs`).** Human wikis fail when fixed-token chunking separates preconditions from commands. Structure TSGs with (1) **YAML metadata frontmatter** (`service`, `error_codes`), (2) **explicit symptom-to-query decision trees** in code blocks, (3) **heading-aligned chunking with prepended breadcrumb/safety headers**, and (4) verification against the **Git repository and Code Graph**.
-5. **Hybrid Retrieval and Reciprocal Rank Fusion (`RRF`).** Dense vector embeddings capture conceptual paraphrases but blur exact hex codes (`0x80072EE2`) and method names; BM25 lexical search finds exact tokens but misses paraphrases; Code Graph traversal follows resolved `CALLS/IMPLEMENTS` edges. **RRF** combines rankings via $\text{RRF}(d) = \sum_{m} \frac{1}{k + \text{rank}_m(d)}$ ($k = 60$), requiring zero raw-score calibration and boosting consensus hits.
-6. **Spec-Driven Multi-Agent Workflows.** Coordinate parallel coding/review agents via (1) a written **Specification & Task Dependency DAG**, (2) an **isolated Git Worktree per agent (`git worktree add`)** to prevent filesystem/build contention, (3) **automated verification gates (`build + test + format + docs + PR review`)**, and (4) **durable Session Checkpoints** at verified boundaries.
-
-### Part B: Worked C# Solution (`Chapter24.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter24
-{
-    [TestMethod]
-    public void Mcp_tool_schema_gatekeeper_rejects_mutating_calls_from_readonly_agents_and_catches_hallucinated_args()
-    {
-        McpToolSchemaGatekeeper queryTool = new McpToolSchemaGatekeeper(
-            toolName: "query_stamp_telemetry",
-            isMutatingTool: false,
-            specs: [new McpToolParameterSpec("lookbackMinutes", Required: true, MinIntValue: 1, MaxIntValue: 120)]);
-
-        McpToolSchemaGatekeeper deleteTool = new McpToolSchemaGatekeeper(
-            toolName: "delete_stamp_deployment",
-            isMutatingTool: true,
-            specs: [new McpToolParameterSpec("deploymentId", Required: true)]);
-
-        // 1. Read-only agent blocked from calling mutating tool:
-        (bool mutatingAllowed, string? mutatingErr) = deleteTool.ValidateToolCall(
-            new Dictionary<string, int> { ["deploymentId"] = 10 },
-            callerIsReadOnlyAgent: true);
-        Assert.IsFalse(mutatingAllowed);
-        StringAssert.Contains(mutatingErr, "SecurityDenied");
-
-        // 2. Hallucinated parameter rejected:
-        (bool hallucinatedAllowed, string? hallucinatedErr) = queryTool.ValidateToolCall(
-            new Dictionary<string, int> { ["lookbackMinutes"] = 30, ["inventedParam"] = 1 },
-            callerIsReadOnlyAgent: true);
-        Assert.IsFalse(hallucinatedAllowed);
-        StringAssert.Contains(hallucinatedErr, "HallucinatedParameter");
-
-        // 3. Out-of-bounds parameter rejected with self-correcting guidance:
-        (bool unboundedAllowed, string? unboundedErr) = queryTool.ValidateToolCall(
-            new Dictionary<string, int> { ["lookbackMinutes"] = 10_000 },
-            callerIsReadOnlyAgent: true);
-        Assert.IsFalse(unboundedAllowed);
-        StringAssert.Contains(unboundedErr, "OutOfBounds");
-
-        // 4. Valid bounded call succeeds:
-        (bool validAllowed, _) = queryTool.ValidateToolCall(
-            new Dictionary<string, int> { ["lookbackMinutes"] = 60 },
-            callerIsReadOnlyAgent: true);
-        Assert.IsTrue(validAllowed);
-    }
-
-    [TestMethod]
-    public void Reciprocal_rank_fusion_ranks_consensus_document_above_single_retriever_outlier()
-    {
-        // Doc-B is #1 in lexical BM25, but #5 in semantic search (1/61 + 1/65 = 0.03178).
-        // Doc-C is #5 in lexical BM25, and #1 in semantic search (1/65 + 1/61 = 0.03178).
-        // Doc-A is #2 in BOTH lexical BM25 and semantic search (2/62 = 0.03226) -> Consensus winner!
-        string[] lexicalRanking = ["doc-B", "doc-A", "doc-D", "doc-E", "doc-C"];
-        string[] semanticRanking = ["doc-C", "doc-A", "doc-D", "doc-E", "doc-B"];
-
-        IReadOnlyList<(string DocId, double RrfScore)> fused = HybridRrfRetriever.FuseRankedLists(
-            lexicalRanking,
-            semanticRanking,
-            k: 60);
-
-        Assert.AreEqual("doc-A", fused[0].DocId);
-        Assert.AreEqual(2.0 / 62.0, fused[0].RrfScore, 0.00001);
-    }
-}
-
-file sealed record McpToolParameterSpec(
-    string Name,
-    bool Required,
-    int? MinIntValue = null,
-    int? MaxIntValue = null);
-
-file sealed class McpToolSchemaGatekeeper
-{
-    private readonly string _toolName;
-    private readonly bool _isMutatingTool;
-    private readonly Dictionary<string, McpToolParameterSpec> _paramSpecs =
-        new Dictionary<string, McpToolParameterSpec>(StringComparer.Ordinal);
-
-    public McpToolSchemaGatekeeper(string toolName, bool isMutatingTool, IEnumerable<McpToolParameterSpec> specs)
-    {
-        _toolName = toolName;
-        _isMutatingTool = isMutatingTool;
-        foreach (McpToolParameterSpec spec in specs)
-        {
-            _paramSpecs[spec.Name] = spec;
-        }
-    }
-
-    public (bool IsValid, string? ErrorMessage) ValidateToolCall(
-        IReadOnlyDictionary<string, int> intArgs,
-        bool callerIsReadOnlyAgent)
-    {
-        if (callerIsReadOnlyAgent && _isMutatingTool)
-        {
-            return (false, $"SecurityDenied: Tool '{_toolName}' is a mutating tool and cannot be invoked by a read-only agent.");
-        }
-
-        foreach (string argName in intArgs.Keys)
-        {
-            if (!_paramSpecs.ContainsKey(argName))
-            {
-                return (false, $"HallucinatedParameter: Unknown argument '{argName}' for tool '{_toolName}'.");
-            }
-        }
-
-        foreach (McpToolParameterSpec spec in _paramSpecs.Values)
-        {
-            if (!intArgs.TryGetValue(spec.Name, out int val))
-            {
-                if (spec.Required)
-                {
-                    return (false, $"MissingRequiredParameter: '{spec.Name}' is required for tool '{_toolName}'.");
-                }
-
-                continue;
-            }
-
-            if (spec.MinIntValue.HasValue && val < spec.MinIntValue.Value)
-            {
-                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be >= {spec.MinIntValue.Value}.");
-            }
-
-            if (spec.MaxIntValue.HasValue && val > spec.MaxIntValue.Value)
-            {
-                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be <= {spec.MaxIntValue.Value}.");
-            }
-        }
-
-        return (true, null);
-    }
-}
-
-file static class HybridRrfRetriever
-{
-    public static IReadOnlyList<(string DocId, double RrfScore)> FuseRankedLists(
-        IReadOnlyList<string> lexicalRankedDocIds,
-        IReadOnlyList<string> semanticRankedDocIds,
-        int k = 60)
-    {
-        Dictionary<string, double> scores = new Dictionary<string, double>(StringComparer.Ordinal);
-
-        for (int i = 0; i < lexicalRankedDocIds.Count; i++)
-        {
-            string docId = lexicalRankedDocIds[i];
-            int rank = i + 1;
-            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
-        }
-
-        for (int i = 0; i < semanticRankedDocIds.Count; i++)
-        {
-            string docId = semanticRankedDocIds[i];
-            int rank = i + 1;
-            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
-        }
-
-        return scores
-            .Select(static kvp => (DocId: kvp.Key, RrfScore: kvp.Value))
-            .OrderByDescending(static item => item.RrfScore)
-            .ThenBy(static item => item.DocId, StringComparer.Ordinal)
-            .ToList();
-    }
-}
-```
-
----
-
-## Section 25: System Design Methodology and Architecture Reviews
+## Section 27: System Design Methodology and Architecture Reviews
 
 ### Part A: Worked Questionnaire Answers
 
@@ -5103,13 +5514,13 @@ file static class HybridRrfRetriever
 5. **End-to-end Atlas European Firmware Rollout.** The binary uploads directly to EU Vault Storage via a **Valet Key** SAS URL (`SHA-256` dedup and code signing), publishing a 1 KB **Claim Check** event. The **Rollout Orchestrator** validates the package DAG via **Kahn's Topological Sort**, prevents concurrent rollout Write Skew via a **filtered unique index**, and progresses phases under an **etcd lease with a monotonic `CoordinatorEpoch` fencing token**. Regional Data Plane stamps hydrate pre-compiled **Composite ASTs** via **Snapshots + Delta Queues** and pseudonymize EU customer identifiers through a **Regional Privacy Mapping Table**.
 6. **Surviving a 10M-device reconnect storm.** (1) Devices reconnect with **Exponential Backoff + Full Jitter**; (2) TLS 1.3 **Session Tickets** avoid repeating asymmetric crypto handshakes; (3) the gateway's **Priority Load Shedder** drops `P2` background telemetry (`503 + Retry-After`) when host utilization exceeds 80%, preserving `P0` rollback commands; and (4) **Kafka Load Leveling** + **Claim-Check Batch Coalescing** buffers accepted writes ahead of Cassandra and Parquet storage.
 
-### Part B: Worked C# Solution (`Chapter25.cs`)
+### Part B: Worked C# Solution (`Chapter27.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter25
+public sealed class Chapter27
 {
     [TestMethod]
     public void Atlas_canary_cohort_hasher_is_monotonic_as_rollout_phase_expands()
@@ -5200,7 +5611,7 @@ file static class AtlasRolloutPlane
 
 ---
 
-## Section 26: Principal Leadership and Behavioral Execution
+## Section 28: Principal Leadership and Behavioral Execution
 
 ### Part A: Worked Questionnaire Answers
 
@@ -5211,13 +5622,13 @@ file static class AtlasRolloutPlane
 5. **Case Studies 3, 5, 7, & 8 (`GDPR Privacy Mapping Tables`, `Deployment Journal & ML Grammar`, `78x Telemetry Pipeline`, & `1.4B-Device Driver Ranking / < 5s Kill-Switch`).** Partnering with legal counsel turned an EU GDPR logging blocker into **Regional Privacy Mapping Tables**; accepting peer criticism evolved a mutable catalog submission schema into an immutable **Deployment Journal**; quantifying the **87% 200-tenant fan-out drop** drove a Claim-Check batching redesign achieving a **$78\times$ speedup (`1.3 -> 102.2 MB/s`)** verified via **Testing in Production**; and combining **Bloom-filtered inverted indexes** with a **multi-stage `< 5-second` kill-switch** protected 1.4B devices across scan, download, and pre-install phases.
 6. **Philosophical Questions & Reverse Interviewing.** Answer philosophical prompts using the **60-Second Direct-Then-Evidence Rule** (state your principle directly in two sentences, support with a brief concrete example, avoid defensiveness or blaming others). In reverse interviewing, always prepare open-ended diagnostic and cultural questions, and close when rapport is strong with: *"Based on my background and our conversation today, is there anything that makes you question whether I would be a strong fit for this role?"*
 
-### Part B: Worked C# Solution (`Chapter26.cs`)
+### Part B: Worked C# Solution (`Chapter28.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter26
+public sealed class Chapter28
 {
     [TestMethod]
     public void Tier_dependency_validator_rejects_synchronous_hot_path_calls_to_lower_tier_services()
@@ -5280,5 +5691,3 @@ file static class PrincipalArchitectureGovernance
     }
 }
 ```
-
-

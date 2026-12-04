@@ -1,177 +1,221 @@
+using System.Buffers.Binary;
+using System.Text;
+
 namespace PrincipalEngineerDrills;
 
 [TestClass]
 public sealed class Chapter07
 {
     [TestMethod]
-    public void Covering_index_eliminates_clustered_bookmark_lookups()
+    public void Write_ahead_log_validates_crc_and_truncates_torn_tail_record_on_recovery()
     {
-        IndexedTable table = new IndexedTable();
-        table.Insert(new DeviceRow("d-1", "tenant-a", "Healthy", "4.2.1"));
-        table.Insert(new DeviceRow("d-2", "tenant-a", "Healthy", "4.2.0"));
-        table.Insert(new DeviceRow("d-3", "tenant-b", "Unhealthy", "4.1.0"));
+        using MemoryStream walStream = new MemoryStream();
+        BinaryWal wal = new BinaryWal(walStream);
 
-        (IReadOnlyList<string> versionsViaNonCovering, int bookmarkLookups1) =
-            table.QueryByTenantAndStatus("tenant-a", "Healthy", useCoveringIndex: false);
-        (IReadOnlyList<string> versionsViaCovering, int bookmarkLookups2) =
-            table.QueryByTenantAndStatus("tenant-a", "Healthy", useCoveringIndex: true);
+        wal.Append(lsn: 1, key: "k1", value: "v1");
+        wal.Append(lsn: 2, key: "k2", value: "v2");
 
-        Assert.HasCount(2, versionsViaNonCovering);
-        Assert.AreEqual(2, bookmarkLookups1);
-        Assert.HasCount(2, versionsViaCovering);
-        Assert.AreEqual(0, bookmarkLookups2);
+        walStream.Write([0xDE, 0xAD, 0xBE, 0xEF, 0x01]);
+
+        IReadOnlyList<(long Lsn, string Key, string Value)> recovered = wal.RecoverValidRecords();
+
+        Assert.HasCount(2, recovered);
+        Assert.AreEqual("v1", recovered[0].Value);
+        Assert.AreEqual("v2", recovered[1].Value);
     }
 
     [TestMethod]
-    public void Identity_map_and_unit_of_work_return_same_reference_and_commit_atomically()
+    public void Lsm_engine_reads_across_memtable_and_sstables_and_honors_tombstone_deletes()
     {
-        Dictionary<string, DeviceRow> database = new Dictionary<string, DeviceRow>(StringComparer.Ordinal)
-        {
-            ["d-1"] = new DeviceRow("d-1", "tenant-a", "Healthy", "4.1.0")
-        };
+        MiniLsmEngine lsm = new MiniLsmEngine(memTableFlushThreshold: 2);
 
-        UnitOfWorkSession uow = new UnitOfWorkSession(database);
-        MutableDevice? firstLoad = uow.Load("d-1");
-        MutableDevice? secondLoad = uow.Load("d-1");
+        lsm.Put("device-1", "v1");
+        lsm.Put("device-2", "v1");
+        lsm.Put("device-1", "v2");
+        lsm.Delete("device-2");
 
-        Assert.IsNotNull(firstLoad);
-        Assert.AreSame(firstLoad, secondLoad);
+        Assert.AreEqual("v2", lsm.Get("device-1"));
+        Assert.IsNull(lsm.Get("device-2"));
 
-        firstLoad.FirmwareVersion = "4.2.1";
-        uow.MarkDirty(firstLoad);
-        Assert.AreEqual("4.1.0", database["d-1"].FirmwareVersion);
-
-        uow.Commit();
-        Assert.AreEqual("4.2.1", database["d-1"].FirmwareVersion);
+        lsm.CompactAll();
+        Assert.AreEqual(1, lsm.SsTableCount);
+        Assert.AreEqual("v2", lsm.Get("device-1"));
+        Assert.IsNull(lsm.Get("device-2"));
     }
 }
 
-file sealed record DeviceRow(string DeviceId, string TenantId, string Status, string FirmwareVersion);
-
-file sealed class IndexedTable
+file sealed class BinaryWal
 {
-    private readonly SortedDictionary<string, DeviceRow> _clusteredIndex = new SortedDictionary<string, DeviceRow>(StringComparer.Ordinal);
-    private readonly Dictionary<(string TenantId, string Status), List<string>> _nonCoveringIndex =
-        new Dictionary<(string, string), List<string>>();
-    private readonly Dictionary<(string TenantId, string Status), List<(string DeviceId, string FirmwareVersion)>> _coveringIndex =
-        new Dictionary<(string, string), List<(string, string)>>();
+    private readonly MemoryStream _stream;
 
-    public void Insert(DeviceRow row)
+    public BinaryWal(MemoryStream stream)
     {
-        _clusteredIndex[row.DeviceId] = row;
-        (string, string) compositeKey = (row.TenantId, row.Status);
-
-        if (!_nonCoveringIndex.TryGetValue(compositeKey, out List<string>? pkList))
-        {
-            pkList = new List<string>();
-            _nonCoveringIndex[compositeKey] = pkList;
-        }
-
-        pkList.Add(row.DeviceId);
-
-        if (!_coveringIndex.TryGetValue(compositeKey, out List<(string, string)>? coveredList))
-        {
-            coveredList = new List<(string, string)>();
-            _coveringIndex[compositeKey] = coveredList;
-        }
-
-        coveredList.Add((row.DeviceId, row.FirmwareVersion));
+        _stream = stream;
     }
 
-    public (IReadOnlyList<string> Versions, int ClusteredBookmarkLookups) QueryByTenantAndStatus(
-        string tenantId,
-        string status,
-        bool useCoveringIndex)
+    public void Append(long lsn, string key, string value)
     {
-        List<string> results = new List<string>();
-        int bookmarkLookups = 0;
-        (string, string) key = (tenantId, status);
+        byte[] keyBytes = Encoding.UTF8.GetBytes(key);
+        byte[] valBytes = Encoding.UTF8.GetBytes(value);
+        byte[] payload = new byte[8 + 4 + 4 + keyBytes.Length + valBytes.Length];
 
-        if (useCoveringIndex)
+        BinaryPrimitives.WriteInt64LittleEndian(payload.AsSpan(0, 8), lsn);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8, 4), keyBytes.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(12, 4), valBytes.Length);
+        keyBytes.CopyTo(payload.AsSpan(16));
+        valBytes.CopyTo(payload.AsSpan(16 + keyBytes.Length));
+
+        uint crc = ComputeFnv1a32(payload);
+        Span<byte> header = stackalloc byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(0, 4), crc);
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(4, 4), payload.Length);
+
+        _stream.Position = _stream.Length;
+        _stream.Write(header);
+        _stream.Write(payload);
+    }
+
+    public IReadOnlyList<(long Lsn, string Key, string Value)> RecoverValidRecords()
+    {
+        List<(long, string, string)> result = new List<(long, string, string)>();
+        _stream.Position = 0;
+        Span<byte> header = stackalloc byte[8];
+
+        while (_stream.Position + 8 <= _stream.Length)
         {
-            if (_coveringIndex.TryGetValue(key, out List<(string DeviceId, string FirmwareVersion)>? coveredRows))
+            long recordStart = _stream.Position;
+            int readHeader = _stream.Read(header);
+            if (readHeader < 8)
             {
-                foreach ((string _, string version) in coveredRows)
-                {
-                    results.Add(version);
-                }
+                _stream.SetLength(recordStart);
+                break;
             }
 
-            return (results, 0);
+            uint expectedCrc = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(0, 4));
+            int payloadLen = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(4, 4));
+            if (payloadLen <= 0 || _stream.Position + payloadLen > _stream.Length)
+            {
+                _stream.SetLength(recordStart);
+                break;
+            }
+
+            byte[] payload = new byte[payloadLen];
+            _ = _stream.Read(payload, 0, payloadLen);
+            if (ComputeFnv1a32(payload) != expectedCrc)
+            {
+                _stream.SetLength(recordStart);
+                break;
+            }
+
+            long lsn = BinaryPrimitives.ReadInt64LittleEndian(payload.AsSpan(0, 8));
+            int keyLen = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(8, 4));
+            int valLen = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(12, 4));
+            string key = Encoding.UTF8.GetString(payload, 16, keyLen);
+            string val = Encoding.UTF8.GetString(payload, 16 + keyLen, valLen);
+            result.Add((lsn, key, val));
         }
 
-        if (_nonCoveringIndex.TryGetValue(key, out List<string>? pkList))
+        return result;
+    }
+
+    private static uint ComputeFnv1a32(ReadOnlySpan<byte> bytes)
+    {
+        uint hash = 2166136261u;
+        foreach (byte b in bytes)
         {
-            foreach (string pk in pkList)
+            hash ^= b;
+            hash *= 16777619u;
+        }
+
+        return hash;
+    }
+}
+
+file readonly record struct LsmEntry(string? Value, bool IsTombstone);
+
+file sealed class MiniLsmEngine
+{
+    private readonly int _flushThreshold;
+    private readonly SortedDictionary<string, LsmEntry> _memTable = new SortedDictionary<string, LsmEntry>(StringComparer.Ordinal);
+    private readonly List<SortedDictionary<string, LsmEntry>> _ssTables = new List<SortedDictionary<string, LsmEntry>>();
+
+    public MiniLsmEngine(int memTableFlushThreshold)
+    {
+        _flushThreshold = memTableFlushThreshold;
+    }
+
+    public int SsTableCount
+    {
+        get { return _ssTables.Count; }
+    }
+
+    public void Put(string key, string value)
+    {
+        _memTable[key] = new LsmEntry(value, IsTombstone: false);
+        FlushIfFull();
+    }
+
+    public void Delete(string key)
+    {
+        _memTable[key] = new LsmEntry(null, IsTombstone: true);
+        FlushIfFull();
+    }
+
+    public string? Get(string key)
+    {
+        if (_memTable.TryGetValue(key, out LsmEntry memEntry))
+        {
+            return memEntry.IsTombstone ? null : memEntry.Value;
+        }
+
+        for (int i = _ssTables.Count - 1; i >= 0; i--)
+        {
+            if (_ssTables[i].TryGetValue(key, out LsmEntry sstEntry))
             {
-                bookmarkLookups++;
-                results.Add(_clusteredIndex[pk].FirmwareVersion);
+                return sstEntry.IsTombstone ? null : sstEntry.Value;
             }
         }
 
-        return (results, bookmarkLookups);
-    }
-}
-
-file sealed class MutableDevice
-{
-    public string DeviceId { get; }
-
-    public string TenantId { get; }
-
-    public string Status { get; set; }
-
-    public string FirmwareVersion { get; set; }
-
-    public MutableDevice(string deviceId, string tenantId, string status, string firmwareVersion)
-    {
-        DeviceId = deviceId;
-        TenantId = tenantId;
-        Status = status;
-        FirmwareVersion = firmwareVersion;
-    }
-}
-
-file sealed class UnitOfWorkSession
-{
-    private readonly Dictionary<string, DeviceRow> _database;
-    private readonly Dictionary<string, MutableDevice> _identityMap = new Dictionary<string, MutableDevice>(StringComparer.Ordinal);
-    private readonly HashSet<MutableDevice> _dirtyEntities = new HashSet<MutableDevice>();
-
-    public UnitOfWorkSession(Dictionary<string, DeviceRow> database)
-    {
-        _database = database;
+        return null;
     }
 
-    public MutableDevice? Load(string deviceId)
+    public void CompactAll()
     {
-        if (_identityMap.TryGetValue(deviceId, out MutableDevice? cached))
+        SortedDictionary<string, LsmEntry> merged = new SortedDictionary<string, LsmEntry>(StringComparer.Ordinal);
+        foreach (SortedDictionary<string, LsmEntry> sst in _ssTables)
         {
-            return cached;
+            foreach ((string k, LsmEntry v) in sst)
+            {
+                merged[k] = v;
+            }
         }
 
-        if (!_database.TryGetValue(deviceId, out DeviceRow? row))
+        foreach ((string k, LsmEntry v) in _memTable)
         {
-            return null;
+            merged[k] = v;
         }
 
-        MutableDevice entity = new MutableDevice(row.DeviceId, row.TenantId, row.Status, row.FirmwareVersion);
-        _identityMap[deviceId] = entity;
-        return entity;
-    }
+        _memTable.Clear();
+        _ssTables.Clear();
 
-    public void MarkDirty(MutableDevice entity)
-    {
-        _dirtyEntities.Add(entity);
-    }
-
-    public void Commit()
-    {
-        foreach (MutableDevice dirty in _dirtyEntities)
+        SortedDictionary<string, LsmEntry> compacted = new SortedDictionary<string, LsmEntry>(StringComparer.Ordinal);
+        foreach ((string k, LsmEntry v) in merged)
         {
-            _database[dirty.DeviceId] = new DeviceRow(dirty.DeviceId, dirty.TenantId, dirty.Status, dirty.FirmwareVersion);
+            if (!v.IsTombstone)
+            {
+                compacted[k] = v;
+            }
         }
 
-        _dirtyEntities.Clear();
+        _ssTables.Add(compacted);
+    }
+
+    private void FlushIfFull()
+    {
+        if (_memTable.Count >= _flushThreshold)
+        {
+            _ssTables.Add(new SortedDictionary<string, LsmEntry>(_memTable, StringComparer.Ordinal));
+            _memTable.Clear();
+        }
     }
 }

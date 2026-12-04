@@ -4,196 +4,129 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter13
 {
     [TestMethod]
-    public void Pattern_matched_router_selects_most_specific_microservice_rule_without_hardcoded_addresses()
+    public void Lru_cache_evicts_least_recently_used_item_in_constant_time()
     {
-        PatternMatchingRouter router = new PatternMatchingRouter();
-        router.Register(new Dictionary<string, string> { ["role"] = "rollout", ["cmd"] = "evaluate" }, "DefaultRolloutEngine");
-        router.Register(
-            new Dictionary<string, string> { ["role"] = "rollout", ["cmd"] = "evaluate", ["region"] = "eu", ["tier"] = "critical" },
-            "EuCriticalRolloutEngine");
+        LruCache<string, string> cache = new LruCache<string, string>(capacity: 2);
+        cache.Put("k1", "v1");
+        cache.Put("k2", "v2");
 
-        string? standardMatch = router.Resolve(new Dictionary<string, string>
-        {
-            ["role"] = "rollout",
-            ["cmd"] = "evaluate",
-            ["region"] = "us"
-        });
-        string? euCriticalMatch = router.Resolve(new Dictionary<string, string>
-        {
-            ["role"] = "rollout",
-            ["cmd"] = "evaluate",
-            ["region"] = "eu",
-            ["tier"] = "critical",
-            ["payload"] = "fw-4.2"
-        });
+        // Touch k1 so k2 becomes the least recently used entry
+        Assert.IsTrue(cache.TryGet("k1", out string? val1));
+        Assert.AreEqual("v1", val1);
 
-        Assert.AreEqual("DefaultRolloutEngine", standardMatch);
-        Assert.AreEqual("EuCriticalRolloutEngine", euCriticalMatch);
+        cache.Put("k3", "v3");
+
+        Assert.IsFalse(cache.TryGet("k2", out _));
+        Assert.IsTrue(cache.TryGet("k1", out _));
+        Assert.IsTrue(cache.TryGet("k3", out _));
     }
 
     [TestMethod]
-    public void Transactional_outbox_and_idempotent_inbox_deliver_exactly_once_side_effects_under_duplicate_relay()
+    public void Cache_lease_token_prevents_slow_reader_from_poisoning_cache_after_concurrent_delete()
     {
-        OutboxDatabase db = new OutboxDatabase();
-        IdempotentConsumerInbox consumer = new IdempotentConsumerInbox();
+        LeaseProtectedCache cache = new LeaseProtectedCache();
 
-        db.SaveRolloutWithOutbox("rollout-1", "evt-100", "Activate:rollout-1");
+        // 1. Reader misses cache and acquires Lease Token 1, then reads old value "v1" from DB
+        (string? cachedValue, long leaseToken) = cache.GetOrAcquireLease("config:eu");
+        Assert.IsNull(cachedValue);
 
-        // Relay publishes outbox message twice (simulating crashed relay retry before marking published)
-        foreach ((string eventId, string payload) in db.GetUnpublishedOutboxEvents())
-        {
-            consumer.Process(eventId, payload);
-            consumer.Process(eventId, payload);
-            db.MarkOutboxPublished(eventId);
-        }
+        // 2. Concurrent writer updates DB to "v2" and invalidates the cache key!
+        cache.InvalidateOnWrite("config:eu");
 
-        Assert.IsEmpty(db.GetUnpublishedOutboxEvents());
-        Assert.HasCount(1, consumer.AppliedEvents);
-        Assert.AreEqual("Activate:rollout-1", consumer.AppliedEvents[0]);
-    }
+        // 3. Slow reader resumes and attempts to populate cache with stale "v1" using invalidated leaseToken
+        bool leaseSetAccepted = cache.TrySetWithLease("config:eu", "stale-v1", leaseToken);
+        Assert.IsFalse(leaseSetAccepted);
 
-    [TestMethod]
-    public void Saga_orchestrator_runs_compensating_transactions_in_reverse_order_when_step_fails()
-    {
-        List<string> auditTrail = new List<string>();
-        SagaStep[] steps =
-        [
-            new SagaStep(
-                Execute: () => { auditTrail.Add("Do:ReserveBudget"); return true; },
-                Compensate: () => auditTrail.Add("Undo:ReleaseBudget")),
-            new SagaStep(
-                Execute: () => { auditTrail.Add("Do:SignFirmware"); return true; },
-                Compensate: () => auditTrail.Add("Undo:RevokeSignature")),
-            new SagaStep(
-                Execute: () => { auditTrail.Add("Fail:ProvisionCdn"); return false; },
-                Compensate: () => auditTrail.Add("Undo:ProvisionCdn"))
-        ];
-
-        bool sagaSucceeded = SagaOrchestrator.Run(steps);
-
-        Assert.IsFalse(sagaSucceeded);
-        CollectionAssert.AreEqual(
-            new[] { "Do:ReserveBudget", "Do:SignFirmware", "Fail:ProvisionCdn", "Undo:RevokeSignature", "Undo:ReleaseBudget" },
-            auditTrail);
+        // 4. Subsequent fresh reader misses cleanly, gets new lease, and populates "v2"
+        (string? afterStaleAttempt, long freshLease) = cache.GetOrAcquireLease("config:eu");
+        Assert.IsNull(afterStaleAttempt);
+        Assert.IsTrue(cache.TrySetWithLease("config:eu", "fresh-v2", freshLease));
+        Assert.AreEqual("fresh-v2", cache.GetOrAcquireLease("config:eu").Value);
     }
 }
 
-file sealed class PatternMatchingRouter
+file sealed class LruCache<TKey, TValue> where TKey : notnull
 {
-    private readonly List<(Dictionary<string, string> Pattern, string TargetService)> _rules =
-        new List<(Dictionary<string, string>, string)>();
+    private readonly int _capacity;
+    private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>> _map;
+    private readonly LinkedList<(TKey Key, TValue Value)> _list = new LinkedList<(TKey, TValue)>();
 
-    public void Register(Dictionary<string, string> pattern, string targetService)
+    public LruCache(int capacity)
     {
-        _rules.Add((pattern, targetService));
+        _capacity = capacity;
+        _map = new Dictionary<TKey, LinkedListNode<(TKey, TValue)>>(capacity);
     }
 
-    public string? Resolve(IReadOnlyDictionary<string, string> message)
+    public bool TryGet(TKey key, out TValue? value)
     {
-        string? bestTarget = null;
-        int bestSpecificity = -1;
-
-        foreach ((Dictionary<string, string> pattern, string target) in _rules)
+        if (_map.TryGetValue(key, out LinkedListNode<(TKey Key, TValue Value)>? node))
         {
-            bool allMatch = true;
-            foreach ((string k, string v) in pattern)
-            {
-                if (!message.TryGetValue(k, out string? msgVal) || !string.Equals(v, msgVal, StringComparison.Ordinal))
-                {
-                    allMatch = false;
-                    break;
-                }
-            }
-
-            if (allMatch && pattern.Count > bestSpecificity)
-            {
-                bestSpecificity = pattern.Count;
-                bestTarget = target;
-            }
+            _list.Remove(node);
+            _list.AddFirst(node);
+            value = node.Value.Value;
+            return true;
         }
 
-        return bestTarget;
+        value = default;
+        return false;
+    }
+
+    public void Put(TKey key, TValue value)
+    {
+        if (_map.TryGetValue(key, out LinkedListNode<(TKey Key, TValue Value)>? existing))
+        {
+            _list.Remove(existing);
+            existing.Value = (key, value);
+            _list.AddFirst(existing);
+            return;
+        }
+
+        if (_map.Count >= _capacity && _list.Last is not null)
+        {
+            LinkedListNode<(TKey Key, TValue Value)> victim = _list.Last;
+            _list.RemoveLast();
+            _map.Remove(victim.Value.Key);
+        }
+
+        LinkedListNode<(TKey, TValue)> newNode = new LinkedListNode<(TKey, TValue)>((key, value));
+        _list.AddFirst(newNode);
+        _map[key] = newNode;
     }
 }
 
-file sealed class OutboxDatabase
+file sealed class LeaseProtectedCache
 {
-    private readonly Dictionary<string, string> _rollouts = new Dictionary<string, string>(StringComparer.Ordinal);
-    private readonly List<(string EventId, string Payload, bool Published)> _outbox = new List<(string, string, bool)>();
+    private readonly Dictionary<string, string> _values = new Dictionary<string, string>(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _validLeases = new Dictionary<string, long>(StringComparer.Ordinal);
+    private long _nextLeaseToken;
 
-    public void SaveRolloutWithOutbox(string rolloutId, string eventId, string eventPayload)
+    public (string? Value, long LeaseToken) GetOrAcquireLease(string key)
     {
-        _rollouts[rolloutId] = "Active";
-        _outbox.Add((eventId, eventPayload, Published: false));
-    }
-
-    public IReadOnlyList<(string EventId, string Payload)> GetUnpublishedOutboxEvents()
-    {
-        List<(string, string)> pending = new List<(string, string)>();
-        foreach ((string id, string payload, bool published) in _outbox)
+        if (_values.TryGetValue(key, out string? existing))
         {
-            if (!published)
-            {
-                pending.Add((id, payload));
-            }
+            return (existing, 0);
         }
 
-        return pending;
+        _nextLeaseToken++;
+        _validLeases[key] = _nextLeaseToken;
+        return (null, _nextLeaseToken);
     }
 
-    public void MarkOutboxPublished(string eventId)
+    public void InvalidateOnWrite(string key)
     {
-        for (int i = 0; i < _outbox.Count; i++)
+        _values.Remove(key);
+        _validLeases.Remove(key);
+    }
+
+    public bool TrySetWithLease(string key, string value, long leaseToken)
+    {
+        if (!_validLeases.TryGetValue(key, out long activeToken) || activeToken != leaseToken)
         {
-            if (_outbox[i].EventId == eventId)
-            {
-                _outbox[i] = (_outbox[i].EventId, _outbox[i].Payload, true);
-            }
-        }
-    }
-}
-
-file sealed class IdempotentConsumerInbox
-{
-    private readonly HashSet<string> _processedIds = new HashSet<string>(StringComparer.Ordinal);
-    private readonly List<string> _appliedEvents = new List<string>();
-
-    public IReadOnlyList<string> AppliedEvents
-    {
-        get { return _appliedEvents; }
-    }
-
-    public void Process(string eventId, string payload)
-    {
-        if (_processedIds.Add(eventId))
-        {
-            _appliedEvents.Add(payload);
-        }
-    }
-}
-
-file sealed record SagaStep(Func<bool> Execute, Action Compensate);
-
-file static class SagaOrchestrator
-{
-    public static bool Run(ReadOnlySpan<SagaStep> steps)
-    {
-        int completedCount = 0;
-        for (int i = 0; i < steps.Length; i++)
-        {
-            if (!steps[i].Execute())
-            {
-                for (int j = completedCount - 1; j >= 0; j--)
-                {
-                    steps[j].Compensate();
-                }
-
-                return false;
-            }
-
-            completedCount++;
+            return false;
         }
 
+        _validLeases.Remove(key);
+        _values[key] = value;
         return true;
     }
 }

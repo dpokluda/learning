@@ -1,4 +1,4 @@
-# 05: Consistency and Transaction Isolation Models
+# 06: Consistency and Transaction Isolation Models
 
 The word "consistency" is the single most overloaded term in software engineering.
 When a distributed systems engineer talks about the **C** in the **CAP theorem**, they mean **linearizability** (every read across a replicated cluster observes the most recent completed write of a single object).
@@ -7,7 +7,7 @@ And when they talk about the **I** in **ACID** (**Isolation**), they mean contro
 Confusing single-object replication consistency with multi-object transaction isolation will derail both your architecture reviews and your database choices.
 This module untangles CAP and PACELC, maps the hierarchy of single-object consistency models from linearizability down to eventual consistency and session guarantees, and then dissects the multi-object ACID isolation levels, their concurrency anomalies, and the locking or multi-version concurrency control (MVCC) mechanisms that enforce them.
 
-> **Prerequisite:** [Module 02: Time, Clocks, and Ordering of Events](./02-time-clocks-and-ordering-of-events.md), [Module 03: Replication, Quorums, and Anti-Entropy](./03-replication-quorums-and-anti-entropy.md), and [Module 04: Consensus, Leases, and Split-Brain](./04-consensus-leases-and-split-brain.md).
+> **Prerequisite:** [Module 03: Time, Clocks, and Ordering of Events](./03-time-clocks-and-ordering-of-events.md), [Module 04: Replication, Quorums, and Anti-Entropy](./04-replication-quorums-and-anti-entropy.md), and [Module 05: Consensus, Leases, and Split-Brain](./05-consensus-leases-and-split-brain.md).
 
 ---
 

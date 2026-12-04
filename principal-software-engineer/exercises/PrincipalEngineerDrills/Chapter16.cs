@@ -4,109 +4,142 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter16
 {
     [TestMethod]
-    public void Bigtable_three_level_hierarchy_resolves_user_tablet_server_in_at_most_three_hops_and_caches()
+    public void Composite_applicability_expression_evaluates_local_boolean_rules_without_external_service()
     {
-        BigTableLocationHierarchy hierarchy = new BigTableLocationHierarchy();
-        hierarchy.RegisterUserTablet(startKey: "com.acme.a", endKey: "com.acme.z", tabletServer: "ts-eu-07");
+        // Rule: Region == "EU" AND (Sku == "Industrial" OR Sku == "Automotive") AND NOT BatteryUnder30
+        IApplicabilityRule rule = new AndRule(
+            new EqualsRule("Region", "EU"),
+            new AndRule(
+                new OrRule(new EqualsRule("Sku", "Industrial"), new EqualsRule("Sku", "Automotive")),
+                new NotRule(new EqualsRule("BatteryLow", "true"))));
 
-        (string server1, int networkHops1) = hierarchy.LocateTablet("com.acme.portal/index.html");
-        (string server2, int networkHops2) = hierarchy.LocateTablet("com.acme.support/faq.html");
+        Dictionary<string, string> eligibleDevice = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Region"] = "EU",
+            ["Sku"] = "Industrial",
+            ["BatteryLow"] = "false"
+        };
+        Dictionary<string, string> lowBatteryDevice = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Region"] = "EU",
+            ["Sku"] = "Industrial",
+            ["BatteryLow"] = "true"
+        };
 
-        Assert.AreEqual("ts-eu-07", server1);
-        Assert.AreEqual(3, networkHops1);
-        Assert.AreEqual("ts-eu-07", server2);
-        Assert.AreEqual(0, networkHops2);
+        Assert.IsTrue(rule.IsApplicable(eligibleDevice));
+        Assert.IsFalse(rule.IsApplicable(lowBatteryDevice));
     }
 
     [TestMethod]
-    public void Cassandra_compound_key_hashes_partition_key_and_sorts_clustering_key_for_range_queries()
+    public void Regional_privacy_mapping_table_pseudonymizes_eu_customer_identifiers_before_global_logging()
     {
-        CassandraWideColumnStore store = new CassandraWideColumnStore();
+        RegionalPrivacyMappingTable euVault = new RegionalPrivacyMappingTable();
 
-        store.Insert(partitionKey: "tenant1:dev42:2026-11-21", clusteringTimestamp: 1_000, payload: "t=1000");
-        store.Insert(partitionKey: "tenant1:dev42:2026-11-21", clusteringTimestamp: 3_000, payload: "t=3000");
-        store.Insert(partitionKey: "tenant1:dev42:2026-11-21", clusteringTimestamp: 2_000, payload: "t=2000");
+        Guid opaqueToken1 = euVault.GetOrCreateOpaqueToken("eu-customer-berlin-gmbh");
+        Guid opaqueToken2 = euVault.GetOrCreateOpaqueToken("eu-customer-berlin-gmbh");
 
-        IReadOnlyList<string> range = store.QueryClusteringRange(
-            partitionKey: "tenant1:dev42:2026-11-21",
-            minTimestampInclusive: 1_500,
-            maxTimestampInclusive: 3_000);
-
-        CollectionAssert.AreEqual(new[] { "t=2000", "t=3000" }, range.ToArray());
+        Assert.AreEqual(opaqueToken1, opaqueToken2);
+        Assert.AreEqual("eu-customer-berlin-gmbh", euVault.ResolveInsideRegion(opaqueToken1));
     }
 }
 
-file sealed class BigTableLocationHierarchy
+file interface IApplicabilityRule
 {
-    private readonly List<(string StartKey, string EndKey, string Server)> _userTablets =
-        new List<(string, string, string)>();
-    private readonly List<(string StartKey, string EndKey, string Server)> _clientCache =
-        new List<(string, string, string)>();
+    bool IsApplicable(IReadOnlyDictionary<string, string> deviceAttributes);
+}
 
-    public void RegisterUserTablet(string startKey, string endKey, string tabletServer)
+file sealed class EqualsRule : IApplicabilityRule
+{
+    private readonly string _key;
+    private readonly string _expectedValue;
+
+    public EqualsRule(string key, string expectedValue)
     {
-        _userTablets.Add((startKey, endKey, tabletServer));
+        _key = key;
+        _expectedValue = expectedValue;
     }
 
-    public (string TabletServer, int NetworkHops) LocateTablet(string rowKey)
+    public bool IsApplicable(IReadOnlyDictionary<string, string> deviceAttributes)
     {
-        foreach ((string start, string end, string server) in _clientCache)
-        {
-            if (string.CompareOrdinal(rowKey, start) >= 0 && string.CompareOrdinal(rowKey, end) <= 0)
-            {
-                return (server, 0);
-            }
-        }
-
-        // Hop 1: Chubby file -> Root Tablet; Hop 2: Root Tablet -> METADATA Tablet; Hop 3: User Tablet location
-        foreach ((string start, string end, string server) in _userTablets)
-        {
-            if (string.CompareOrdinal(rowKey, start) >= 0 && string.CompareOrdinal(rowKey, end) <= 0)
-            {
-                _clientCache.Add((start, end, server));
-                return (server, 3);
-            }
-        }
-
-        throw new KeyNotFoundException($"No tablet found for row key '{rowKey}'.");
+        return deviceAttributes.TryGetValue(_key, out string? actual) &&
+               string.Equals(actual, _expectedValue, StringComparison.Ordinal);
     }
 }
 
-file sealed class CassandraWideColumnStore
+file sealed class AndRule : IApplicabilityRule
 {
-    private readonly Dictionary<string, SortedDictionary<long, string>> _partitions =
-        new Dictionary<string, SortedDictionary<long, string>>(StringComparer.Ordinal);
+    private readonly IApplicabilityRule _left;
+    private readonly IApplicabilityRule _right;
 
-    public void Insert(string partitionKey, long clusteringTimestamp, string payload)
+    public AndRule(IApplicabilityRule left, IApplicabilityRule right)
     {
-        if (!_partitions.TryGetValue(partitionKey, out SortedDictionary<long, string>? clusteringRows))
-        {
-            clusteringRows = new SortedDictionary<long, string>();
-            _partitions[partitionKey] = clusteringRows;
-        }
-
-        clusteringRows[clusteringTimestamp] = payload;
+        _left = left;
+        _right = right;
     }
 
-    public IReadOnlyList<string> QueryClusteringRange(
-        string partitionKey,
-        long minTimestampInclusive,
-        long maxTimestampInclusive)
+    public bool IsApplicable(IReadOnlyDictionary<string, string> deviceAttributes)
     {
-        List<string> results = new List<string>();
-        if (!_partitions.TryGetValue(partitionKey, out SortedDictionary<long, string>? clusteringRows))
+        return _left.IsApplicable(deviceAttributes) && _right.IsApplicable(deviceAttributes);
+    }
+}
+
+file sealed class OrRule : IApplicabilityRule
+{
+    private readonly IApplicabilityRule _left;
+    private readonly IApplicabilityRule _right;
+
+    public OrRule(IApplicabilityRule left, IApplicabilityRule right)
+    {
+        _left = left;
+        _right = right;
+    }
+
+    public bool IsApplicable(IReadOnlyDictionary<string, string> deviceAttributes)
+    {
+        return _left.IsApplicable(deviceAttributes) || _right.IsApplicable(deviceAttributes);
+    }
+}
+
+file sealed class NotRule : IApplicabilityRule
+{
+    private readonly IApplicabilityRule _inner;
+
+    public NotRule(IApplicabilityRule inner)
+    {
+        _inner = inner;
+    }
+
+    public bool IsApplicable(IReadOnlyDictionary<string, string> deviceAttributes)
+    {
+        return !_inner.IsApplicable(deviceAttributes);
+    }
+}
+
+file sealed class RegionalPrivacyMappingTable
+{
+    private readonly Dictionary<string, Guid> _cidToToken = new Dictionary<string, Guid>(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, string> _tokenToCid = new Dictionary<Guid, string>();
+
+    public Guid GetOrCreateOpaqueToken(string customerIdentifiableData)
+    {
+        if (_cidToToken.TryGetValue(customerIdentifiableData, out Guid existing))
         {
-            return results;
+            return existing;
         }
 
-        foreach ((long ts, string payload) in clusteringRows)
+        Guid token = Guid.NewGuid();
+        _cidToToken[customerIdentifiableData] = token;
+        _tokenToCid[token] = customerIdentifiableData;
+        return token;
+    }
+
+    public string? ResolveInsideRegion(Guid opaqueToken)
+    {
+        if (_tokenToCid.TryGetValue(opaqueToken, out string? cid))
         {
-            if (ts >= minTimestampInclusive && ts <= maxTimestampInclusive)
-            {
-                results.Add(payload);
-            }
+            return cid;
         }
 
-        return results;
+        return null;
     }
 }

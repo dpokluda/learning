@@ -1,221 +1,166 @@
-using System.Buffers.Binary;
-using System.Text;
-
 namespace PrincipalEngineerDrills;
 
 [TestClass]
 public sealed class Chapter06
 {
     [TestMethod]
-    public void Write_ahead_log_validates_crc_and_truncates_torn_tail_record_on_recovery()
+    public void Snapshot_isolation_permits_write_skew_when_concurrent_transactions_mutate_disjoint_keys()
     {
-        using MemoryStream walStream = new MemoryStream();
-        BinaryWal wal = new BinaryWal(walStream);
+        MvccDatabase db = new MvccDatabase();
+        db.Seed("doctor:alice", "on-call");
+        db.Seed("doctor:bob", "on-call");
 
-        wal.Append(lsn: 1, key: "k1", value: "v1");
-        wal.Append(lsn: 2, key: "k2", value: "v2");
+        MvccTransaction txAlice = db.BeginTransaction();
+        MvccTransaction txBob = db.BeginTransaction();
 
-        walStream.Write([0xDE, 0xAD, 0xBE, 0xEF, 0x01]);
+        int aliceCount = (txAlice.Read("doctor:alice") == "on-call" ? 1 : 0) + (txAlice.Read("doctor:bob") == "on-call" ? 1 : 0);
+        int bobCount = (txBob.Read("doctor:alice") == "on-call" ? 1 : 0) + (txBob.Read("doctor:bob") == "on-call" ? 1 : 0);
+        Assert.AreEqual(2, aliceCount);
+        Assert.AreEqual(2, bobCount);
 
-        IReadOnlyList<(long Lsn, string Key, string Value)> recovered = wal.RecoverValidRecords();
+        txAlice.Write("doctor:alice", "off-call");
+        txBob.Write("doctor:bob", "off-call");
 
-        Assert.HasCount(2, recovered);
-        Assert.AreEqual("v1", recovered[0].Value);
-        Assert.AreEqual("v2", recovered[1].Value);
+        bool aliceCommitted = db.Commit(txAlice, enforceSerializableSsi: false);
+        bool bobCommitted = db.Commit(txBob, enforceSerializableSsi: false);
+
+        Assert.IsTrue(aliceCommitted);
+        Assert.IsTrue(bobCommitted);
     }
 
     [TestMethod]
-    public void Lsm_engine_reads_across_memtable_and_sstables_and_honors_tombstone_deletes()
+    public void Serializable_snapshot_isolation_aborts_second_committer_on_read_write_antidependency()
     {
-        MiniLsmEngine lsm = new MiniLsmEngine(memTableFlushThreshold: 2);
+        MvccDatabase db = new MvccDatabase();
+        db.Seed("doctor:alice", "on-call");
+        db.Seed("doctor:bob", "on-call");
 
-        lsm.Put("device-1", "v1");
-        lsm.Put("device-2", "v1");
-        lsm.Put("device-1", "v2");
-        lsm.Delete("device-2");
+        MvccTransaction txAlice = db.BeginTransaction();
+        MvccTransaction txBob = db.BeginTransaction();
 
-        Assert.AreEqual("v2", lsm.Get("device-1"));
-        Assert.IsNull(lsm.Get("device-2"));
+        _ = txAlice.Read("doctor:alice");
+        _ = txAlice.Read("doctor:bob");
+        _ = txBob.Read("doctor:alice");
+        _ = txBob.Read("doctor:bob");
 
-        lsm.CompactAll();
-        Assert.AreEqual(1, lsm.SsTableCount);
-        Assert.AreEqual("v2", lsm.Get("device-1"));
-        Assert.IsNull(lsm.Get("device-2"));
+        txAlice.Write("doctor:alice", "off-call");
+        txBob.Write("doctor:bob", "off-call");
+
+        bool aliceCommitted = db.Commit(txAlice, enforceSerializableSsi: true);
+        bool bobCommitted = db.Commit(txBob, enforceSerializableSsi: true);
+
+        Assert.IsTrue(aliceCommitted);
+        Assert.IsFalse(bobCommitted);
     }
 }
 
-file sealed class BinaryWal
+file sealed class MvccTransaction
 {
-    private readonly MemoryStream _stream;
+    public long SnapshotTxId { get; }
 
-    public BinaryWal(MemoryStream stream)
+    public HashSet<string> ReadSet { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+    public Dictionary<string, string> WriteSet { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    private readonly MvccDatabase _db;
+
+    public MvccTransaction(long snapshotTxId, MvccDatabase db)
     {
-        _stream = stream;
+        SnapshotTxId = snapshotTxId;
+        _db = db;
     }
 
-    public void Append(long lsn, string key, string value)
+    public string? Read(string key)
     {
-        byte[] keyBytes = Encoding.UTF8.GetBytes(key);
-        byte[] valBytes = Encoding.UTF8.GetBytes(value);
-        byte[] payload = new byte[8 + 4 + 4 + keyBytes.Length + valBytes.Length];
-
-        BinaryPrimitives.WriteInt64LittleEndian(payload.AsSpan(0, 8), lsn);
-        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8, 4), keyBytes.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(12, 4), valBytes.Length);
-        keyBytes.CopyTo(payload.AsSpan(16));
-        valBytes.CopyTo(payload.AsSpan(16 + keyBytes.Length));
-
-        uint crc = ComputeFnv1a32(payload);
-        Span<byte> header = stackalloc byte[8];
-        BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(0, 4), crc);
-        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(4, 4), payload.Length);
-
-        _stream.Position = _stream.Length;
-        _stream.Write(header);
-        _stream.Write(payload);
-    }
-
-    public IReadOnlyList<(long Lsn, string Key, string Value)> RecoverValidRecords()
-    {
-        List<(long, string, string)> result = new List<(long, string, string)>();
-        _stream.Position = 0;
-        Span<byte> header = stackalloc byte[8];
-
-        while (_stream.Position + 8 <= _stream.Length)
+        ReadSet.Add(key);
+        if (WriteSet.TryGetValue(key, out string? localVal))
         {
-            long recordStart = _stream.Position;
-            int readHeader = _stream.Read(header);
-            if (readHeader < 8)
-            {
-                _stream.SetLength(recordStart);
-                break;
-            }
-
-            uint expectedCrc = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(0, 4));
-            int payloadLen = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(4, 4));
-            if (payloadLen <= 0 || _stream.Position + payloadLen > _stream.Length)
-            {
-                _stream.SetLength(recordStart);
-                break;
-            }
-
-            byte[] payload = new byte[payloadLen];
-            _ = _stream.Read(payload, 0, payloadLen);
-            if (ComputeFnv1a32(payload) != expectedCrc)
-            {
-                _stream.SetLength(recordStart);
-                break;
-            }
-
-            long lsn = BinaryPrimitives.ReadInt64LittleEndian(payload.AsSpan(0, 8));
-            int keyLen = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(8, 4));
-            int valLen = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(12, 4));
-            string key = Encoding.UTF8.GetString(payload, 16, keyLen);
-            string val = Encoding.UTF8.GetString(payload, 16 + keyLen, valLen);
-            result.Add((lsn, key, val));
+            return localVal;
         }
 
-        return result;
+        return _db.ReadAtSnapshot(key, SnapshotTxId);
     }
 
-    private static uint ComputeFnv1a32(ReadOnlySpan<byte> bytes)
+    public void Write(string key, string value)
     {
-        uint hash = 2166136261u;
-        foreach (byte b in bytes)
-        {
-            hash ^= b;
-            hash *= 16777619u;
-        }
-
-        return hash;
+        WriteSet[key] = value;
     }
 }
 
-file readonly record struct LsmEntry(string? Value, bool IsTombstone);
-
-file sealed class MiniLsmEngine
+file sealed class MvccDatabase
 {
-    private readonly int _flushThreshold;
-    private readonly SortedDictionary<string, LsmEntry> _memTable = new SortedDictionary<string, LsmEntry>(StringComparer.Ordinal);
-    private readonly List<SortedDictionary<string, LsmEntry>> _ssTables = new List<SortedDictionary<string, LsmEntry>>();
+    private readonly Dictionary<string, List<(long CommitTxId, string Value)>> _versions =
+        new Dictionary<string, List<(long, string)>>(StringComparer.Ordinal);
+    private long _latestCommitTxId;
 
-    public MiniLsmEngine(int memTableFlushThreshold)
+    public void Seed(string key, string value)
     {
-        _flushThreshold = memTableFlushThreshold;
+        _latestCommitTxId++;
+        _versions[key] = new List<(long, string)> { (_latestCommitTxId, value) };
     }
 
-    public int SsTableCount
+    public MvccTransaction BeginTransaction()
     {
-        get { return _ssTables.Count; }
+        return new MvccTransaction(_latestCommitTxId, this);
     }
 
-    public void Put(string key, string value)
+    public string? ReadAtSnapshot(string key, long snapshotTxId)
     {
-        _memTable[key] = new LsmEntry(value, IsTombstone: false);
-        FlushIfFull();
-    }
-
-    public void Delete(string key)
-    {
-        _memTable[key] = new LsmEntry(null, IsTombstone: true);
-        FlushIfFull();
-    }
-
-    public string? Get(string key)
-    {
-        if (_memTable.TryGetValue(key, out LsmEntry memEntry))
+        if (!_versions.TryGetValue(key, out List<(long CommitTxId, string Value)>? history))
         {
-            return memEntry.IsTombstone ? null : memEntry.Value;
+            return null;
         }
 
-        for (int i = _ssTables.Count - 1; i >= 0; i--)
+        for (int i = history.Count - 1; i >= 0; i--)
         {
-            if (_ssTables[i].TryGetValue(key, out LsmEntry sstEntry))
+            if (history[i].CommitTxId <= snapshotTxId)
             {
-                return sstEntry.IsTombstone ? null : sstEntry.Value;
+                return history[i].Value;
             }
         }
 
         return null;
     }
 
-    public void CompactAll()
+    public bool Commit(MvccTransaction tx, bool enforceSerializableSsi)
     {
-        SortedDictionary<string, LsmEntry> merged = new SortedDictionary<string, LsmEntry>(StringComparer.Ordinal);
-        foreach (SortedDictionary<string, LsmEntry> sst in _ssTables)
+        foreach (string writtenKey in tx.WriteSet.Keys)
         {
-            foreach ((string k, LsmEntry v) in sst)
+            if (_versions.TryGetValue(writtenKey, out List<(long CommitTxId, string Value)>? history))
             {
-                merged[k] = v;
+                if (history[^1].CommitTxId > tx.SnapshotTxId)
+                {
+                    return false;
+                }
             }
         }
 
-        foreach ((string k, LsmEntry v) in _memTable)
+        if (enforceSerializableSsi)
         {
-            merged[k] = v;
-        }
-
-        _memTable.Clear();
-        _ssTables.Clear();
-
-        SortedDictionary<string, LsmEntry> compacted = new SortedDictionary<string, LsmEntry>(StringComparer.Ordinal);
-        foreach ((string k, LsmEntry v) in merged)
-        {
-            if (!v.IsTombstone)
+            foreach (string readKey in tx.ReadSet)
             {
-                compacted[k] = v;
+                if (_versions.TryGetValue(readKey, out List<(long CommitTxId, string Value)>? history))
+                {
+                    if (history[^1].CommitTxId > tx.SnapshotTxId)
+                    {
+                        return false;
+                    }
+                }
             }
         }
 
-        _ssTables.Add(compacted);
-    }
-
-    private void FlushIfFull()
-    {
-        if (_memTable.Count >= _flushThreshold)
+        _latestCommitTxId++;
+        foreach ((string key, string val) in tx.WriteSet)
         {
-            _ssTables.Add(new SortedDictionary<string, LsmEntry>(_memTable, StringComparer.Ordinal));
-            _memTable.Clear();
+            if (!_versions.TryGetValue(key, out List<(long CommitTxId, string Value)>? history))
+            {
+                history = new List<(long, string)>();
+                _versions[key] = history;
+            }
+
+            history.Add((_latestCommitTxId, val));
         }
+
+        return true;
     }
 }

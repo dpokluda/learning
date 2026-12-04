@@ -1,4 +1,4 @@
-# 22: Control Plane vs Data Plane and Cell-Based Architectures
+# 20: Control Plane vs Data Plane and Cell-Based Architectures
 
 When an enterprise cloud platform grows from serving ten thousand requests per second in a single region to evaluating policies, routing traffic, or delivering updates across tens of regions and hundreds of millions of endpoints, a single architectural boundary decides whether the platform achieves `99.999%` availability (`5.26 minutes` of downtime per year) or suffers recurring global outages: **the strict separation of the Control Plane from the Data Plane, paired with Cell-Based (Deployment Stamp) isolation**.
 
@@ -8,7 +8,7 @@ Instantly, the high-throughput data plane stalls behind the broken control plane
 
 This module establishes the Principal engineering principles for **Control Plane vs Data Plane separation**, the **Zero-Dependency Stamp Data Plane pattern** (achieving static stability via periodic snapshots and incremental delta queues), **Cell-Based and Shuffle-Sharded architectures** (paired with **progressive rollout rings, shadow traffic verification, and out-of-band kill-switches**), and **Public REST API and Multi-Language SDK Governance** (`OpenAPI`, `HTTP 202` Long-Running Operations, cursor pagination, and cross-language SDK generation).
 
-> **Prerequisite:** [Module 12: Rate Limiting, Throttling, and Resiliency](./12-rate-limiting-throttling-and-resiliency.md), [Module 13: Microservices, Messaging, and Event-Driven Architecture](./13-microservices-messaging-and-event-driven-architecture.md), and [Module 18: Capacity Planning and Asymptotic Analysis](./18-capacity-planning-and-asymptotic-analysis.md).
+> **Prerequisite:** [Module 14: Rate Limiting, Throttling, and Resiliency](./14-rate-limiting-throttling-and-resiliency.md), [Module 15: Microservices, Messaging, and Event-Driven Architecture](./15-microservices-messaging-and-event-driven-architecture.md), and [Module 02: Capacity Planning and Asymptotic Analysis](./02-capacity-planning-and-asymptotic-analysis.md).
 
 ---
 
@@ -26,7 +26,7 @@ Every cloud-scale platform consists of two fundamentally different operational p
 | **Target SLA** | `99.9%` (`43.8 min/month` downtime budget). | `99.99%` to `99.999%` (`4.38 min` to `26 sec/month`). |
 
 Look closely at the bottom two rows of that table.
-By the **Multiplication Rule of Sequential Dependencies** from Module 13 ($A_{\text{total}} = \prod_{i=1}^k a_i$), it is **mathematically impossible** for a Data Plane with a `99.999%` availability target to make synchronous runtime calls to a Control Plane with a `99.9%` availability target!
+By the **Multiplication Rule of Sequential Dependencies** from Module 15 ($A_{\text{total}} = \prod_{i=1}^k a_i$), it is **mathematically impossible** for a Data Plane with a `99.999%` availability target to make synchronous runtime calls to a Control Plane with a `99.9%` availability target!
 If the Data Plane queries the Control Plane's central database (or awaits a synchronous RPC response from a Control Plane microservice) on the hot path, the Data Plane's effective availability drops to at most `99.9%`.
 
 ### The Principle of Static Stability
@@ -87,7 +87,7 @@ Trace how the four components of this pattern work together to close every failu
 1. **Periodic Full Snapshots (Fast Cold-Start Baseline)**:
    Every $T_{\text{snap}}$ hours (for example, once every 6 or 24 hours, or after every 50,000 mutations), a background compaction worker reads the consistent state of all active policies at monotonic sequence number $V_{\text{snap}}$ (`Version = 10,400`), serializes them into a compact, checksummed binary or columnar snapshot blob (`snapshot-v10400.bin`), and replicates that immutable blob into each Data Plane stamp's **local object storage**.
 2. **Incremental Change Queue / Feed (Sub-Second Convergence)**:
-   Whenever an administrator creates, updates, or deletes a policy in the Control Plane DB, the **Transactional Outbox** (Module 13) assigns the mutation a strictly increasing monotonic version $V$ (`10,401`, `10,402`, ...) and pushes a compact `PolicyDeltaEvent` to each stamp's **local change queue** (such as a stamp-local Kafka topic, Azure Storage Queue, or Service Bus queue with a 7-day retention window).
+   Whenever an administrator creates, updates, or deletes a policy in the Control Plane DB, the **Transactional Outbox** (Module 15) assigns the mutation a strictly increasing monotonic version $V$ (`10,401`, `10,402`, ...) and pushes a compact `PolicyDeltaEvent` to each stamp's **local change queue** (such as a stamp-local Kafka topic, Azure Storage Queue, or Service Bus queue with a 7-day retention window).
 3. **Deterministic Hydration and Monotonic Version Reconciliation**:
    When a Data Plane worker pod boots up inside a stamp (even during a complete Control Plane outage!):
    - It reads the latest full snapshot (`V_snap = 10,400`) from **stamp-local blob storage** in milliseconds.
@@ -238,7 +238,7 @@ What if your service cannot afford dedicated single-tenant cells for thousands o
 In a standard load-balanced cell of $N = 100$ worker nodes where every tenant can hit any node, a retrying poison-pill client quickly crashes all 100 nodes (`100%` outage).
 If you divide the 100 nodes into 25 simple bulkheads of 4 nodes each, a poison pill still takes down $\frac{1}{25} = 4\%$ of all tenants sharing that bulkhead.
 
-Now apply **Shuffle Sharding** (introduced briefly in Module 12 and analyzed here mathematically)[^aws-shuffle]:
+Now apply **Shuffle Sharding** (introduced briefly in Module 14 and analyzed here mathematically)[^aws-shuffle]:
 Assign each tenant a deterministic, pseudo-random **virtual shard of $k = 4$ worker nodes** chosen out of the pool of $N = 100$ nodes using $k$ independent hashes of `TenantId`:
 - If a poison-pill tenant crashes all $k = 4$ of its assigned nodes, another tenant experiences a complete outage **if and only if all 4 of its assigned nodes happen to be the exact same 4 nodes**!
 - How many distinct 4-node subsets exist in a 100-node pool? By the binomial coefficient:
@@ -254,7 +254,7 @@ Assign each tenant a deterministic, pseudo-random **virtual shard of $k = 4$ wor
 
 Because pre-production staging environments cannot replicate full production hardware heterogeneity or multi-tenant traffic skew (and privacy laws forbid copying customer PII into test clusters), cell-based platforms pair deployment stamps with three production verification and safety mechanisms:
 
-1. **Shadow Consumer Groups & Automated Parity Verification**: When rolling out a re-architected stream or evaluation pipeline, attach the candidate v2 worker pool to a dedicated **Shadow Consumer Group** (Module 17) reading the live production log in dark mode and writing to an isolated shadow bucket. An automated verifier compares row completeness, tail latency, and rolling cryptographic hash digests against the active v1 pipeline before v2 ever serves customer traffic.
+1. **Shadow Consumer Groups & Automated Parity Verification**: When rolling out a re-architected stream or evaluation pipeline, attach the candidate v2 worker pool to a dedicated **Shadow Consumer Group** (Module 19) reading the live production log in dark mode and writing to an isolated shadow bucket. An automated verifier compares row completeness, tail latency, and rolling cryptographic hash digests against the active v1 pipeline before v2 ever serves customer traffic.
 2. **Concentric Deployment Rings with Dual Health Gates**: Rollouts advance across **Concentric Rings** (`Ring 0 Canary Cell -> Ring 1 Single Small Stamp -> Ring 2 Medium Stamps -> Ring 3 Paired Major Regions`, never deploying both halves of a disaster-recovery regional pair simultaneously). An automated gate holds ring progression until **both** a minimum elapsed bake window $T_{\text{bake}}$ (catching slow memory leaks) **and** a minimum sample size $N_{\min}$ (ensuring statistical significance) are satisfied, and automatically halts and rolls back if error rates or `p99` latency breach SLI thresholds.
 3. **Out-of-Band Fast-Path Kill-Switches (`Seconds` vs `Minutes`)**: Revoking a defective configuration, policy, or update package through the normal Control Plane compilation and snapshot pipeline can take 15 to 30+ minutes to propagate. Worse, stopping only initial **Discovery (`Stage A`)** fails to protect clients that already downloaded a bad payload and staged it for a later maintenance window. A resilient platform includes an **out-of-band Emergency Kill-Switch** pushed directly to stamp gateways in seconds, simultaneously blocking **Stage A (`Discovery / Evaluation`)**, revoking **Stage B (`Download / Valet-Key Tokens`)**, and rejecting the client agent's mandatory **Stage C (`Pre-Commit / Pre-Install Heartbeat Check`)** right before execution.
 
@@ -331,7 +331,7 @@ Using the **Zero-Dependency Stamp Data Plane pattern**, each Data Plane cell hyd
 Regionally, **Cell-Based (Deployment Stamp) architectures** bound the blast radius of any infrastructure failure to $\frac{1}{C}$ of the fleet, **Shuffle Sharding** assigns each tenant $k$ out of $N$ workers to shrink co-tenant blast radius combinatorially by $\binom{N}{k}$, and **Progressive Delivery Rings** pair shadow verification and dual bake/sample gates with **multi-stage out-of-band kill-switches**.
 Externally, the Control Plane exposes a versioned, contract-first **OpenAPI** surface using **`Idempotency-Key`**, **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** for Long-Running Operations, and **continuation-token pagination**, wrapped in idiomatic multi-language SDKs.
 
-To test your mastery before moving to Module 23, work through this changed scenario: suppose your stamp's background snapshot job writes `snapshot-v500.parquet` at `12:00:00 UTC`, but because the incremental change queue is asynchronous, the queue consumer on a newly booted Data Plane pod sees the following sequence of delta events from the queue:
+To test your mastery before moving to Module 21, work through this changed scenario: suppose your stamp's background snapshot job writes `snapshot-v500.parquet` at `12:00:00 UTC`, but because the incremental change queue is asynchronous, the queue consumer on a newly booted Data Plane pod sees the following sequence of delta events from the queue:
 1. `SequenceVersion = 498, Upsert Policy A = "v1"`
 2. `SequenceVersion = 502, Upsert Policy B = "v2"`
 3. `SequenceVersion = 500, Delete Policy B` (a delayed duplicate retry of an earlier event that occurred before v502!)

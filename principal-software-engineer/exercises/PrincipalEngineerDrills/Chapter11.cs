@@ -4,129 +4,83 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter11
 {
     [TestMethod]
-    public void Lru_cache_evicts_least_recently_used_item_in_constant_time()
+    public void Power_of_two_random_choices_selects_less_loaded_healthy_backend()
     {
-        LruCache<string, string> cache = new LruCache<string, string>(capacity: 2);
-        cache.Put("k1", "v1");
-        cache.Put("k2", "v2");
+        BackendServer[] servers =
+        [
+            new BackendServer("srv-0", ActiveConnections: 45, IsHealthy: true),
+            new BackendServer("srv-1", ActiveConnections: 3, IsHealthy: true),
+            new BackendServer("srv-2", ActiveConnections: 0, IsHealthy: false)
+        ];
 
-        // Touch k1 so k2 becomes the least recently used entry
-        Assert.IsTrue(cache.TryGet("k1", out string? val1));
-        Assert.AreEqual("v1", val1);
+        BackendServer chosen = PowerOfTwoLoadBalancer.SelectBackend(servers, candidateIndexA: 0, candidateIndexB: 1);
+        Assert.AreEqual("srv-1", chosen.ServerId);
 
-        cache.Put("k3", "v3");
-
-        Assert.IsFalse(cache.TryGet("k2", out _));
-        Assert.IsTrue(cache.TryGet("k1", out _));
-        Assert.IsTrue(cache.TryGet("k3", out _));
+        BackendServer fallbackWhenOneUnhealthy = PowerOfTwoLoadBalancer.SelectBackend(servers, candidateIndexA: 0, candidateIndexB: 2);
+        Assert.AreEqual("srv-0", fallbackWhenOneUnhealthy.ServerId);
     }
 
     [TestMethod]
-    public void Cache_lease_token_prevents_slow_reader_from_poisoning_cache_after_concurrent_delete()
+    public void Server_sent_events_stream_replays_missed_events_after_last_event_id()
     {
-        LeaseProtectedCache cache = new LeaseProtectedCache();
+        SseStreamBuffer stream = new SseStreamBuffer();
+        stream.Publish(new SseEvent(EventId: 101, Data: "phase=1%"));
+        stream.Publish(new SseEvent(EventId: 102, Data: "phase=10%"));
+        stream.Publish(new SseEvent(EventId: 103, Data: "phase=50%"));
 
-        // 1. Reader misses cache and acquires Lease Token 1, then reads old value "v1" from DB
-        (string? cachedValue, long leaseToken) = cache.GetOrAcquireLease("config:eu");
-        Assert.IsNull(cachedValue);
+        IReadOnlyList<SseEvent> replayed = stream.ResumeFrom(lastEventId: 101);
 
-        // 2. Concurrent writer updates DB to "v2" and invalidates the cache key!
-        cache.InvalidateOnWrite("config:eu");
-
-        // 3. Slow reader resumes and attempts to populate cache with stale "v1" using invalidated leaseToken
-        bool leaseSetAccepted = cache.TrySetWithLease("config:eu", "stale-v1", leaseToken);
-        Assert.IsFalse(leaseSetAccepted);
-
-        // 4. Subsequent fresh reader misses cleanly, gets new lease, and populates "v2"
-        (string? afterStaleAttempt, long freshLease) = cache.GetOrAcquireLease("config:eu");
-        Assert.IsNull(afterStaleAttempt);
-        Assert.IsTrue(cache.TrySetWithLease("config:eu", "fresh-v2", freshLease));
-        Assert.AreEqual("fresh-v2", cache.GetOrAcquireLease("config:eu").Value);
+        Assert.HasCount(2, replayed);
+        Assert.AreEqual(102, replayed[0].EventId);
+        Assert.AreEqual(103, replayed[1].EventId);
     }
 }
 
-file sealed class LruCache<TKey, TValue> where TKey : notnull
+file sealed record BackendServer(string ServerId, int ActiveConnections, bool IsHealthy);
+
+file static class PowerOfTwoLoadBalancer
 {
-    private readonly int _capacity;
-    private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>> _map;
-    private readonly LinkedList<(TKey Key, TValue Value)> _list = new LinkedList<(TKey, TValue)>();
-
-    public LruCache(int capacity)
+    public static BackendServer SelectBackend(ReadOnlySpan<BackendServer> pool, int candidateIndexA, int candidateIndexB)
     {
-        _capacity = capacity;
-        _map = new Dictionary<TKey, LinkedListNode<(TKey, TValue)>>(capacity);
-    }
+        BackendServer a = pool[candidateIndexA];
+        BackendServer b = pool[candidateIndexB];
 
-    public bool TryGet(TKey key, out TValue? value)
-    {
-        if (_map.TryGetValue(key, out LinkedListNode<(TKey Key, TValue Value)>? node))
+        if (a.IsHealthy && !b.IsHealthy)
         {
-            _list.Remove(node);
-            _list.AddFirst(node);
-            value = node.Value.Value;
-            return true;
+            return a;
         }
 
-        value = default;
-        return false;
-    }
-
-    public void Put(TKey key, TValue value)
-    {
-        if (_map.TryGetValue(key, out LinkedListNode<(TKey Key, TValue Value)>? existing))
+        if (!a.IsHealthy && b.IsHealthy)
         {
-            _list.Remove(existing);
-            existing.Value = (key, value);
-            _list.AddFirst(existing);
-            return;
+            return b;
         }
 
-        if (_map.Count >= _capacity && _list.Last is not null)
-        {
-            LinkedListNode<(TKey Key, TValue Value)> victim = _list.Last;
-            _list.RemoveLast();
-            _map.Remove(victim.Value.Key);
-        }
-
-        LinkedListNode<(TKey, TValue)> newNode = new LinkedListNode<(TKey, TValue)>((key, value));
-        _list.AddFirst(newNode);
-        _map[key] = newNode;
+        return (a.ActiveConnections <= b.ActiveConnections) ? a : b;
     }
 }
 
-file sealed class LeaseProtectedCache
+file readonly record struct SseEvent(long EventId, string Data);
+
+file sealed class SseStreamBuffer
 {
-    private readonly Dictionary<string, string> _values = new Dictionary<string, string>(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _validLeases = new Dictionary<string, long>(StringComparer.Ordinal);
-    private long _nextLeaseToken;
+    private readonly List<SseEvent> _events = new List<SseEvent>();
 
-    public (string? Value, long LeaseToken) GetOrAcquireLease(string key)
+    public void Publish(SseEvent evt)
     {
-        if (_values.TryGetValue(key, out string? existing))
-        {
-            return (existing, 0);
-        }
-
-        _nextLeaseToken++;
-        _validLeases[key] = _nextLeaseToken;
-        return (null, _nextLeaseToken);
+        _events.Add(evt);
     }
 
-    public void InvalidateOnWrite(string key)
+    public IReadOnlyList<SseEvent> ResumeFrom(long lastEventId)
     {
-        _values.Remove(key);
-        _validLeases.Remove(key);
-    }
-
-    public bool TrySetWithLease(string key, string value, long leaseToken)
-    {
-        if (!_validLeases.TryGetValue(key, out long activeToken) || activeToken != leaseToken)
+        List<SseEvent> missed = new List<SseEvent>();
+        foreach (SseEvent evt in _events)
         {
-            return false;
+            if (evt.EventId > lastEventId)
+            {
+                missed.Add(evt);
+            }
         }
 
-        _validLeases.Remove(key);
-        _values[key] = value;
-        return true;
+        return missed;
     }
 }

@@ -4,232 +4,41 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter02
 {
     [TestMethod]
-    public void Lamport_clock_preserves_causal_order_and_breaks_ties_deterministically()
+    public void Littles_law_and_headroom_formulas_size_concurrency_servers_and_multi_year_storage()
     {
-        LamportClock nodeA = new LamportClock("node-a");
-        LamportClock nodeB = new LamportClock("node-b");
+        // 1. Little's Law: 5,000 RPS * 0.020s (20ms) = 100 in-flight requests
+        double inFlight = CapacityMath.ComputeLittlesLawInFlight(arrivalRateRps: 5_000, latencySeconds: 0.020);
+        Assert.AreEqual(100.0, inFlight, 0.001);
 
-        LamportTimestamp sendTs = nodeA.Tick();
-        LamportTimestamp recvTs = nodeB.Receive(sendTs);
-        LamportTimestamp concurrentOnA = nodeA.Tick();
+        // 2. Server sizing at 200ms request time using 30,000 / T_ms rule = 150 RPS per server -> 10 servers for 1,500 RPS
+        int servers = CapacityMath.ComputeRequiredServers(targetPeakRps: 1_500, processingTimeMs: 200.0);
+        Assert.AreEqual(10, servers);
 
-        Assert.IsLessThan(0, sendTs.CompareTo(recvTs));
-        Assert.AreEqual(concurrentOnA.Counter, recvTs.Counter);
-        Assert.IsLessThan(0, concurrentOnA.CompareTo(recvTs));
-    }
-
-    [TestMethod]
-    public void Vector_clock_distinguishes_causal_succession_from_concurrent_conflict()
-    {
-        VectorClock replica0 = new VectorClock(nodeIndex: 0, replicaCount: 3);
-        VectorClock replica1 = new VectorClock(nodeIndex: 1, replicaCount: 3);
-
-        int[] v1 = replica0.Tick();
-        int[] v2OnReplica1 = replica1.Receive(v1);
-        int[] concurrentOnReplica0 = replica0.Tick();
-
-        Assert.AreEqual(CausalRelation.HappensBefore, VectorClock.Compare(v1, v2OnReplica1));
-        Assert.AreEqual(CausalRelation.HappensAfter, VectorClock.Compare(v2OnReplica1, v1));
-        Assert.AreEqual(CausalRelation.Concurrent, VectorClock.Compare(v2OnReplica1, concurrentOnReplica0));
-    }
-
-    [TestMethod]
-    public void Hybrid_logical_clock_stays_monotonic_when_wall_clock_steps_backward()
-    {
-        HybridLogicalClock hlc = new HybridLogicalClock("node-1");
-
-        HlcTimestamp t1 = hlc.Now(wallClockMs: 1_000);
-        HlcTimestamp t2 = hlc.Now(wallClockMs: 950);
-        HlcTimestamp remoteAhead = new HlcTimestamp(PhysicalTimeMs: 1_200, LogicalCounter: 3, NodeId: "node-2");
-        HlcTimestamp t3 = hlc.Receive(remoteAhead, localWallClockMs: 1_010);
-
-        Assert.IsLessThan(0, t1.CompareTo(t2));
-        Assert.AreEqual(1_000, t2.PhysicalTimeMs);
-        Assert.AreEqual(1, t2.LogicalCounter);
-        Assert.AreEqual(1_200, t3.PhysicalTimeMs);
-        Assert.AreEqual(4, t3.LogicalCounter);
+        // 3. 3-year storage sizing: 2,000 writes/sec * 2,000 bytes * 10^8 sec * 3 replicas = 1.2 PB (1,200 TB -> 1,200 1TB shards)
+        long totalBytes = CapacityMath.ComputeThreeYearReplicatedStorageBytes(
+            writesPerSecond: 2_000,
+            bytesPerWrite: 2_000,
+            replicationFactor: 3);
+        Assert.AreEqual(1_200_000_000_000_000L, totalBytes);
     }
 }
 
-file readonly record struct LamportTimestamp(long Counter, string NodeId) : IComparable<LamportTimestamp>
+file static class CapacityMath
 {
-    public int CompareTo(LamportTimestamp other)
+    public static double ComputeLittlesLawInFlight(double arrivalRateRps, double latencySeconds)
     {
-        int cmp = Counter.CompareTo(other.Counter);
-        if (cmp != 0)
-        {
-            return cmp;
-        }
-
-        return string.CompareOrdinal(NodeId, other.NodeId);
-    }
-}
-
-file sealed class LamportClock
-{
-    private readonly string _nodeId;
-    private long _counter;
-
-    public LamportClock(string nodeId)
-    {
-        _nodeId = nodeId;
+        return arrivalRateRps * latencySeconds;
     }
 
-    public LamportTimestamp Tick()
+    public static int ComputeRequiredServers(double targetPeakRps, double processingTimeMs)
     {
-        _counter++;
-        return new LamportTimestamp(_counter, _nodeId);
+        double safeRpsPerServer = 30_000.0 / processingTimeMs;
+        return (int)Math.Ceiling(targetPeakRps / safeRpsPerServer);
     }
 
-    public LamportTimestamp Receive(LamportTimestamp incoming)
+    public static long ComputeThreeYearReplicatedStorageBytes(long writesPerSecond, long bytesPerWrite, int replicationFactor)
     {
-        _counter = Math.Max(_counter, incoming.Counter) + 1;
-        return new LamportTimestamp(_counter, _nodeId);
-    }
-}
-
-file enum CausalRelation
-{
-    Equal,
-    HappensBefore,
-    HappensAfter,
-    Concurrent
-}
-
-file sealed class VectorClock
-{
-    private readonly int _nodeIndex;
-    private readonly int[] _vector;
-
-    public VectorClock(int nodeIndex, int replicaCount)
-    {
-        _nodeIndex = nodeIndex;
-        _vector = new int[replicaCount];
-    }
-
-    public int[] Tick()
-    {
-        _vector[_nodeIndex]++;
-        return (int[])_vector.Clone();
-    }
-
-    public int[] Receive(ReadOnlySpan<int> incoming)
-    {
-        for (int i = 0; i < _vector.Length; i++)
-        {
-            if (incoming[i] > _vector[i])
-            {
-                _vector[i] = incoming[i];
-            }
-        }
-
-        _vector[_nodeIndex]++;
-        return (int[])_vector.Clone();
-    }
-
-    public static CausalRelation Compare(ReadOnlySpan<int> left, ReadOnlySpan<int> right)
-    {
-        bool leftLess = false;
-        bool rightLess = false;
-
-        for (int i = 0; i < left.Length; i++)
-        {
-            if (left[i] < right[i])
-            {
-                leftLess = true;
-            }
-            else if (left[i] > right[i])
-            {
-                rightLess = true;
-            }
-        }
-
-        if (!leftLess && !rightLess)
-        {
-            return CausalRelation.Equal;
-        }
-
-        if (leftLess && !rightLess)
-        {
-            return CausalRelation.HappensBefore;
-        }
-
-        if (rightLess && !leftLess)
-        {
-            return CausalRelation.HappensAfter;
-        }
-
-        return CausalRelation.Concurrent;
-    }
-}
-
-file readonly record struct HlcTimestamp(long PhysicalTimeMs, int LogicalCounter, string NodeId) : IComparable<HlcTimestamp>
-{
-    public int CompareTo(HlcTimestamp other)
-    {
-        int ptCmp = PhysicalTimeMs.CompareTo(other.PhysicalTimeMs);
-        if (ptCmp != 0)
-        {
-            return ptCmp;
-        }
-
-        int lCmp = LogicalCounter.CompareTo(other.LogicalCounter);
-        if (lCmp != 0)
-        {
-            return lCmp;
-        }
-
-        return string.CompareOrdinal(NodeId, other.NodeId);
-    }
-}
-
-file sealed class HybridLogicalClock
-{
-    private readonly string _nodeId;
-    private long _lastPhysicalMs;
-    private int _logicalCounter;
-
-    public HybridLogicalClock(string nodeId)
-    {
-        _nodeId = nodeId;
-    }
-
-    public HlcTimestamp Now(long wallClockMs)
-    {
-        if (wallClockMs > _lastPhysicalMs)
-        {
-            _lastPhysicalMs = wallClockMs;
-            _logicalCounter = 0;
-        }
-        else
-        {
-            _logicalCounter++;
-        }
-
-        return new HlcTimestamp(_lastPhysicalMs, _logicalCounter, _nodeId);
-    }
-
-    public HlcTimestamp Receive(HlcTimestamp messageTs, long localWallClockMs)
-    {
-        long maxPhysical = Math.Max(localWallClockMs, Math.Max(_lastPhysicalMs, messageTs.PhysicalTimeMs));
-        if (maxPhysical == _lastPhysicalMs && maxPhysical == messageTs.PhysicalTimeMs)
-        {
-            _logicalCounter = Math.Max(_logicalCounter, messageTs.LogicalCounter) + 1;
-        }
-        else if (maxPhysical == _lastPhysicalMs)
-        {
-            _logicalCounter++;
-        }
-        else if (maxPhysical == messageTs.PhysicalTimeMs)
-        {
-            _logicalCounter = messageTs.LogicalCounter + 1;
-        }
-        else
-        {
-            _logicalCounter = 0;
-        }
-
-        _lastPhysicalMs = maxPhysical;
-        return new HlcTimestamp(_lastPhysicalMs, _logicalCounter, _nodeId);
+        const long ThreeYearsSecondsApprox = 100_000_000L;
+        return writesPerSecond * bytesPerWrite * ThreeYearsSecondsApprox * replicationFactor;
     }
 }

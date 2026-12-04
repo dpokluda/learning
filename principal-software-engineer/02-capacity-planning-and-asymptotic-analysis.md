@@ -1,4 +1,4 @@
-# 18: Capacity Planning and Asymptotic Analysis
+# 02: Capacity Planning and Asymptotic Analysis
 
 In a Principal architecture review or system design interview, proposing a distributed architecture without sizing the numbers is guesswork.
 Should your metadata table live on a single PostgreSQL primary or be sharded across 32 nodes?
@@ -7,7 +7,7 @@ Will storing 3 years of raw device telemetry cost `$500/month` on 2 TB of SSDs o
 You answer every one of those questions in under three minutes by combining **asymptotic complexity (`Big-O`)**, **physical hardware latency numbers**, **Little's Law**, and **back-of-the-envelope capacity math**.
 This module bridges theoretical algorithmic complexity with real hardware constants and gives you a repeatable, step-by-step framework for sizing compute, memory, network bandwidth, and multi-year storage.
 
-> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md) and [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md).
+> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md).
 
 ---
 
@@ -22,7 +22,7 @@ While every software engineer knows the standard complexity hierarchy, a Princip
 | **$O(\log n)$** | Logarithmic | Operations grow from $\approx 10$ steps to $\approx 20$ steps ($2\times$). | Binary search on a sorted array, Consistent Hash Ring token lookup, B+Tree page lookup ($\log_b n$), Heap insert/extract. |
 | **$O(n)$** | Linear | Operations grow $1000\times$ in direct proportion to $n$. | Unindexed full table scan, computing a payload CRC32C checksum, Rendezvous Hashing across $n$ servers, Floyd's `Heapify`. |
 | **$O(n \log n)$** | Log-Linear | Operations grow $\approx 2000\times$. | MergeSort, QuickSort (average), HeapSort, external merge-sort compaction of SSTables. |
-| **$O(n^2)$** | Quadratic | Operations explode by **$1{,}000{,}000\times$**! | All-to-all heartbeat mesh across $n$ nodes, nested-loop unindexed joins, Bubble/Selection/Insertion sort on random inputs. |
+| **$O(n^2)$** | Quadratic | Operations explode by **$1{,}000{,}000\times$**! | All-to-all heartbeat mesh across $n$ nodes, nested-loop unindexed joins, Insertion sort on reverse-sorted inputs. |
 | **$O(2^n)$ / $O(n!)$** | Exponential / Factorial | Intractable above $n \approx 30\text{ to }40$ (or $n \approx 12$ for $n!$). | Unpruned subset generation, exact Traveling Salesman / optimal graph partitioning without heuristics. |
 
 Two nuances of asymptotic analysis frequently separate textbook answers from production reality:
@@ -35,7 +35,7 @@ Yet we say appending to a `List<T>` is **$O(1)$ amortized time**: why?
 Because after doubling from $N$ to $2N$, the next $N$ consecutive `.Add` calls execute in $O(1)$ array-slot assignments without resizing; spreading the $N$ copy operations across the $N$ cheap insertions yields a constant average cost of $\le 2$ operations per insert[^skiena-adm].
 In .NET, if you know the approximate upper bound $N$ ahead of time, calling `new List<T>(capacity: N)` or `list.EnsureCapacity(N)` eliminates all intermediate array allocations and GC promotions (and `CollectionsMarshal.AsSpan(list)` exposes the underlying `Span<T>` for zero-overhead iteration).
 In production systems, **amortized $O(1)$ is great for batch throughput (`p50`), whereas worst-case spikes govern tail latency (`p99.9`)**!
-For example, LSM-Tree writes (Module 06) are amortized sequential operations, but if background SSTable compaction falls behind and stalls incoming writes, the `p99.9` write latency spikes for seconds.
+For example, log-structured storage writes (which we will examine in Module 07) are amortized sequential operations, but if background compaction falls behind and stalls incoming writes, the `p99.9` write latency spikes for seconds.
 
 ### 2. Why Hardware Cache Locality Beats Pointer-Chasing Constants
 
@@ -115,7 +115,7 @@ L = \lambda \times W
 $$
 
 Look at how Little's Law sizes connection pools, thread pools, and application fleets:
-1. **Concurrency / Connection Pool Sizing**: Suppose your service handles $\lambda = 5{,}000\text{ RPS}$, and each request calls a downstream database that takes $W = 20\text{ ms} = 0.02\text{ s}$. By Little's Law, across your fleet there are on average $L = 5{,}000 \times 0.02 = \mathbf{100\text{ concurrent DB queries in flight}}$ at any instant. If the database slows down from `20 ms` to `2 seconds` ($W = 2.0\text{ s}$) during a lock spike, required in-flight concurrency immediately jumps $100\times$ to $L = 5{,}000 \times 2.0 = \mathbf{10{,}000\text{ concurrent connections}}$; instantly exhausting your connection pool unless bounded by a Bulkhead or Circuit Breaker (Module 12)!
+1. **Concurrency / Connection Pool Sizing**: Suppose your service handles $\lambda = 5{,}000\text{ RPS}$, and each request calls a downstream database that takes $W = 20\text{ ms} = 0.02\text{ s}$. By Little's Law, across your fleet there are on average $L = 5{,}000 \times 0.02 = \mathbf{100\text{ concurrent DB queries in flight}}$ at any instant. If the database slows down from `20 ms` to `2 seconds` ($W = 2.0\text{ s}$) during a lock spike, required in-flight concurrency immediately jumps $100\times$ to $L = 5{,}000 \times 2.0 = \mathbf{10{,}000\text{ concurrent connections}}$; instantly exhausting your connection pool unless bounded by a Bulkhead or Circuit Breaker (Module 14)!
 2. **Thread-Bound vs CPU-Bound Server Sizing (The Interview Kickstart Formula)**:
    Suppose a commodity cloud VM has **10 to 16 CPU cores**, and in a thread-per-request (or CPU/IO mixed) workload handles `10 to 20 active threads per core` (`~100 threads per server`).
    If each request takes $T$ milliseconds on a worker thread, one thread completes $\frac{1{,}000}{T}$ requests/sec, so 100 threads have a theoretical ceiling of $\frac{100{,}000}{T}\text{ RPS}$.
@@ -165,7 +165,7 @@ Let us execute a complete Principal-level back-of-the-envelope capacity plan for
 Asymptotic **Big-O** analysis tells you how an algorithm scales as input $n$ grows, while **hardware latency numbers** and **cache-locality constants** govern real-world execution speed (`0.5 ns` L1 cache vs `100 ns` RAM vs `50 us` NVMe vs `0.5 ms` intra-DC RTT vs `150 ms` cross-continent RTT).
 In capacity planning, memorizing $1\text{ day} \approx 10^5\text{ seconds}$ and $3\text{ years} \approx 10^8\text{ seconds}$, applying **Little's Law (`L = lambda * W`)** to size concurrency and connection pools, keeping server fleets at **30% to 40% average utilization headroom** (`~30,000 / T_ms` or `~5,000-8,000 RPS` for fast async services), and sizing shards for **both storage volume (`~1-2 TB/shard`) and peak IOPS** lets you turn vague requirements into concrete engineering blueprints in minutes.
 
-To test your understanding before moving to Module 19, solve this quick capacity problem in your head: a new audit microservice receives **200 million write events per day**, where each event is **2 KB**.
+To test your understanding before moving to Module 03, solve this quick capacity problem in your head: a new audit microservice receives **200 million write events per day**, where each event is **2 KB**.
 1. What is the **average write RPS** and the **peak write RPS** (assuming a $4\times$ peak-to-average ratio)?
 2. If each synchronous write takes **50 ms (`0.05 s`)** end-to-end, what is the average number of **concurrent in-flight requests $L$** across the fleet at peak load according to **Little's Law**?
 3. How many terabytes of **raw storage** will 3 years (`1,000 days`) of these events consume, and how many **1 TB shards** (with Replication Factor $N = 3$) are needed?

@@ -1,172 +1,177 @@
-using System.Text;
-
 namespace PrincipalEngineerDrills;
 
 [TestClass]
 public sealed class Chapter08
 {
     [TestMethod]
-    public void Consistent_hash_ring_with_virtual_nodes_moves_only_fractional_keys_and_picks_distinct_physical_replicas()
+    public void Covering_index_eliminates_clustered_bookmark_lookups()
     {
-        ConsistentHashRing ring = new ConsistentHashRing(virtualNodesPerServer: 128);
-        ring.AddNode("node-a");
-        ring.AddNode("node-b");
-        ring.AddNode("node-c");
+        IndexedTable table = new IndexedTable();
+        table.Insert(new DeviceRow("d-1", "tenant-a", "Healthy", "4.2.1"));
+        table.Insert(new DeviceRow("d-2", "tenant-a", "Healthy", "4.2.0"));
+        table.Insert(new DeviceRow("d-3", "tenant-b", "Unhealthy", "4.1.0"));
 
-        Dictionary<string, string> initialOwners = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (int i = 0; i < 1_000; i++)
-        {
-            string key = $"device-{i}";
-            initialOwners[key] = ring.GetPrimaryNode(key);
-        }
+        (IReadOnlyList<string> versionsViaNonCovering, int bookmarkLookups1) =
+            table.QueryByTenantAndStatus("tenant-a", "Healthy", useCoveringIndex: false);
+        (IReadOnlyList<string> versionsViaCovering, int bookmarkLookups2) =
+            table.QueryByTenantAndStatus("tenant-a", "Healthy", useCoveringIndex: true);
 
-        ring.AddNode("node-d");
-        int movedCount = 0;
-        for (int i = 0; i < 1_000; i++)
-        {
-            string key = $"device-{i}";
-            if (ring.GetPrimaryNode(key) != initialOwners[key])
-            {
-                movedCount++;
-            }
-        }
-
-        Assert.IsTrue(movedCount > 150 && movedCount < 350);
-
-        IReadOnlyList<string> preferenceList = ring.GetPreferenceList("device-42", replicaCount: 3);
-        Assert.HasCount(3, preferenceList);
-        Assert.AreEqual(3, preferenceList.Distinct(StringComparer.Ordinal).Count());
+        Assert.HasCount(2, versionsViaNonCovering);
+        Assert.AreEqual(2, bookmarkLookups1);
+        Assert.HasCount(2, versionsViaCovering);
+        Assert.AreEqual(0, bookmarkLookups2);
     }
 
     [TestMethod]
-    public void Rendezvous_hashing_achieves_minimal_disruption_without_ring_state()
+    public void Identity_map_and_unit_of_work_return_same_reference_and_commit_atomically()
     {
-        string[] initialNodes = ["node-a", "node-b", "node-c"];
-        string[] expandedNodes = ["node-a", "node-b", "node-c", "node-d"];
-
-        int moved = 0;
-        for (int i = 0; i < 1_000; i++)
+        Dictionary<string, DeviceRow> database = new Dictionary<string, DeviceRow>(StringComparer.Ordinal)
         {
-            string key = $"key-{i}";
-            string before = RendezvousHasher.SelectTopK(initialNodes, key, k: 1)[0];
-            string after = RendezvousHasher.SelectTopK(expandedNodes, key, k: 1)[0];
-            if (before != after)
-            {
-                Assert.AreEqual("node-d", after);
-                moved++;
-            }
-        }
+            ["d-1"] = new DeviceRow("d-1", "tenant-a", "Healthy", "4.1.0")
+        };
 
-        Assert.IsTrue(moved > 180 && moved < 320);
+        UnitOfWorkSession uow = new UnitOfWorkSession(database);
+        MutableDevice? firstLoad = uow.Load("d-1");
+        MutableDevice? secondLoad = uow.Load("d-1");
+
+        Assert.IsNotNull(firstLoad);
+        Assert.AreSame(firstLoad, secondLoad);
+
+        firstLoad.FirmwareVersion = "4.2.1";
+        uow.MarkDirty(firstLoad);
+        Assert.AreEqual("4.1.0", database["d-1"].FirmwareVersion);
+
+        uow.Commit();
+        Assert.AreEqual("4.2.1", database["d-1"].FirmwareVersion);
     }
 }
 
-file sealed class ConsistentHashRing
+file sealed record DeviceRow(string DeviceId, string TenantId, string Status, string FirmwareVersion);
+
+file sealed class IndexedTable
 {
-    private readonly int _virtualNodesPerServer;
-    private readonly SortedList<uint, string> _ring = new SortedList<uint, string>();
+    private readonly SortedDictionary<string, DeviceRow> _clusteredIndex = new SortedDictionary<string, DeviceRow>(StringComparer.Ordinal);
+    private readonly Dictionary<(string TenantId, string Status), List<string>> _nonCoveringIndex =
+        new Dictionary<(string, string), List<string>>();
+    private readonly Dictionary<(string TenantId, string Status), List<(string DeviceId, string FirmwareVersion)>> _coveringIndex =
+        new Dictionary<(string, string), List<(string, string)>>();
 
-    public ConsistentHashRing(int virtualNodesPerServer)
+    public void Insert(DeviceRow row)
     {
-        _virtualNodesPerServer = virtualNodesPerServer;
-    }
+        _clusteredIndex[row.DeviceId] = row;
+        (string, string) compositeKey = (row.TenantId, row.Status);
 
-    public void AddNode(string physicalNodeId)
-    {
-        for (int v = 0; v < _virtualNodesPerServer; v++)
+        if (!_nonCoveringIndex.TryGetValue(compositeKey, out List<string>? pkList))
         {
-            uint token = Hash32($"{physicalNodeId}#vnode{v}");
-            _ring[token] = physicalNodeId;
+            pkList = new List<string>();
+            _nonCoveringIndex[compositeKey] = pkList;
         }
-    }
 
-    public string GetPrimaryNode(string key)
-    {
-        return GetPreferenceList(key, replicaCount: 1)[0];
-    }
+        pkList.Add(row.DeviceId);
 
-    public IReadOnlyList<string> GetPreferenceList(string key, int replicaCount)
-    {
-        uint keyHash = Hash32(key);
-        IList<uint> tokens = _ring.Keys;
-        IList<string> nodes = _ring.Values;
-
-        int startIdx = BinarySearchFirstGreaterOrEqual(tokens, keyHash);
-        List<string> result = new List<string>(replicaCount);
-        HashSet<string> seenPhysical = new HashSet<string>(StringComparer.Ordinal);
-
-        for (int offset = 0; offset < tokens.Count && result.Count < replicaCount; offset++)
+        if (!_coveringIndex.TryGetValue(compositeKey, out List<(string, string)>? coveredList))
         {
-            int idx = (startIdx + offset) % tokens.Count;
-            string candidateNode = nodes[idx];
-            if (seenPhysical.Add(candidateNode))
+            coveredList = new List<(string, string)>();
+            _coveringIndex[compositeKey] = coveredList;
+        }
+
+        coveredList.Add((row.DeviceId, row.FirmwareVersion));
+    }
+
+    public (IReadOnlyList<string> Versions, int ClusteredBookmarkLookups) QueryByTenantAndStatus(
+        string tenantId,
+        string status,
+        bool useCoveringIndex)
+    {
+        List<string> results = new List<string>();
+        int bookmarkLookups = 0;
+        (string, string) key = (tenantId, status);
+
+        if (useCoveringIndex)
+        {
+            if (_coveringIndex.TryGetValue(key, out List<(string DeviceId, string FirmwareVersion)>? coveredRows))
             {
-                result.Add(candidateNode);
+                foreach ((string _, string version) in coveredRows)
+                {
+                    results.Add(version);
+                }
+            }
+
+            return (results, 0);
+        }
+
+        if (_nonCoveringIndex.TryGetValue(key, out List<string>? pkList))
+        {
+            foreach (string pk in pkList)
+            {
+                bookmarkLookups++;
+                results.Add(_clusteredIndex[pk].FirmwareVersion);
             }
         }
 
-        return result;
-    }
-
-    private static int BinarySearchFirstGreaterOrEqual(IList<uint> sortedTokens, uint target)
-    {
-        int low = 0;
-        int high = sortedTokens.Count - 1;
-        int answer = 0;
-
-        while (low <= high)
-        {
-            int mid = low + ((high - low) / 2);
-            if (sortedTokens[mid] >= target)
-            {
-                answer = mid;
-                high = mid - 1;
-            }
-            else
-            {
-                low = mid + 1;
-            }
-        }
-
-        return answer;
-    }
-
-    internal static uint Hash32(string text)
-    {
-        ReadOnlySpan<byte> bytes = Encoding.UTF8.GetBytes(text);
-        uint h = 2166136261u;
-        foreach (byte b in bytes)
-        {
-            h ^= b;
-            h *= 16777619u;
-        }
-
-        h ^= h >> 16;
-        h *= 0x85ebca6bu;
-        h ^= h >> 13;
-        h *= 0xc2b2ae35u;
-        h ^= h >> 16;
-        return h;
+        return (results, bookmarkLookups);
     }
 }
 
-file static class RendezvousHasher
+file sealed class MutableDevice
 {
-    public static IReadOnlyList<string> SelectTopK(ReadOnlySpan<string> nodes, string key, int k)
+    public string DeviceId { get; }
+
+    public string TenantId { get; }
+
+    public string Status { get; set; }
+
+    public string FirmwareVersion { get; set; }
+
+    public MutableDevice(string deviceId, string tenantId, string status, string firmwareVersion)
     {
-        List<(string Node, uint Weight)> scored = new List<(string, uint)>(nodes.Length);
-        foreach (string node in nodes)
+        DeviceId = deviceId;
+        TenantId = tenantId;
+        Status = status;
+        FirmwareVersion = firmwareVersion;
+    }
+}
+
+file sealed class UnitOfWorkSession
+{
+    private readonly Dictionary<string, DeviceRow> _database;
+    private readonly Dictionary<string, MutableDevice> _identityMap = new Dictionary<string, MutableDevice>(StringComparer.Ordinal);
+    private readonly HashSet<MutableDevice> _dirtyEntities = new HashSet<MutableDevice>();
+
+    public UnitOfWorkSession(Dictionary<string, DeviceRow> database)
+    {
+        _database = database;
+    }
+
+    public MutableDevice? Load(string deviceId)
+    {
+        if (_identityMap.TryGetValue(deviceId, out MutableDevice? cached))
         {
-            scored.Add((node, ConsistentHashRing.Hash32($"{node}||{key}")));
+            return cached;
         }
 
-        scored.Sort(static (a, b) => b.Weight.CompareTo(a.Weight));
-        List<string> topK = new List<string>(Math.Min(k, scored.Count));
-        for (int i = 0; i < scored.Count && i < k; i++)
+        if (!_database.TryGetValue(deviceId, out DeviceRow? row))
         {
-            topK.Add(scored[i].Node);
+            return null;
         }
 
-        return topK;
+        MutableDevice entity = new MutableDevice(row.DeviceId, row.TenantId, row.Status, row.FirmwareVersion);
+        _identityMap[deviceId] = entity;
+        return entity;
+    }
+
+    public void MarkDirty(MutableDevice entity)
+    {
+        _dirtyEntities.Add(entity);
+    }
+
+    public void Commit()
+    {
+        foreach (MutableDevice dirty in _dirtyEntities)
+        {
+            _database[dirty.DeviceId] = new DeviceRow(dirty.DeviceId, dirty.TenantId, dirty.Status, dirty.FirmwareVersion);
+        }
+
+        _dirtyEntities.Clear();
     }
 }

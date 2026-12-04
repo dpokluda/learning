@@ -1,12 +1,12 @@
-# 11: Caching Architectures and Failure Modes
+# 13: Caching Architectures and Failure Modes
 
 Horizontal scaling lets you add more database servers, but **caching** lets you avoid touching the database altogether for 90% to 99% of your read traffic.
-As we will see in Module 18's hardware latency numbers, reading 1 KB from local in-process RAM takes ~100 nanoseconds, reading from an in-memory distributed cache like Redis over the local datacenter network takes ~500 microseconds, and querying a disk-backed database under load takes 2 to 20 milliseconds; a $20{,}000\times$ span from top to bottom.
+As we will see in Module 02's hardware latency numbers, reading 1 KB from local in-process RAM takes ~100 nanoseconds, reading from an in-memory distributed cache like Redis over the local datacenter network takes ~500 microseconds, and querying a disk-backed database under load takes 2 to 20 milliseconds; a $20{,}000\times$ span from top to bottom.
 Caches exploit the **locality of reference** principle: data requested once (temporal locality) or near recently requested data (spatial locality) is highly likely to be requested again soon.
 Yet caching is also the #1 source of catastrophic **metastable outages** in high-scale cloud services: a system that runs comfortably at 98% cache hit rate can collapse in three seconds if a hot key expires, a cache cluster reboots, or a concurrent write race poisons the cache with stale data forever.
 This module examines where caches sit, compares the five read/write caching topologies, contrasts eviction policies from LRU to `W-TinyLFU`, and shows how to engineer defenses against the four production cache failure modes: **Cache Stampede (Thundering Herd)**, **Cache Penetration**, **Cache Avalanche**, and **Stale-Cache Write Races**.
 
-> **Prerequisite:** [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md), [Module 08: Data Partitioning and Hashing Schemes](./08-data-partitioning-and-hashing-schemes.md), and [Module 09: Probabilistic Data Structures at Scale](./09-probabilistic-data-structures-at-scale.md).
+> **Prerequisite:** [Module 07: Write-Ahead Logs and Storage Engines](./07-write-ahead-logs-and-storage-engines.md), [Module 09: Data Partitioning and Hashing Schemes](./09-data-partitioning-and-hashing-schemes.md), and [Module 10: Probabilistic Data Structures at Scale](./10-probabilistic-data-structures-at-scale.md).
 
 ---
 
@@ -17,7 +17,7 @@ A high-scale system does not have "a cache"; it has a **hierarchy of caches**, e
 1. **Client & Browser Cache**: Controlled via HTTP `Cache-Control: max-age=...` and `ETag` / `If-None-Match` conditional requests. Zero network bandwidth on a hit, but impossible to invalidate immediately across millions of disconnected clients until TTL expiration.
 2. **Content Delivery Network (CDN) & Static Content Hosting**: Geo-distributed edge POPs (Cloudflare, Azure Front Door, CloudFront) serving immutable static assets (firmware binaries, bundles, media) directly from edge storage without touching your origin compute fleet[^azure-caching].
 3. **In-Process Application Cache (L1 Cache)**: A bounded in-memory structure (`IMemoryCache` in .NET, Caffeine in Java) inside each stateless worker process. Delivers ~100 ns latency with zero network serialization and zero hot-key network bottlenecks, at the cost of holding independent copies per worker (requiring short TTLs or a pub/sub invalidation bus so workers do not diverge for long).
-4. **Distributed Shared Cache (L2 Cache)**: A partitioned cluster of dedicated memory nodes (Redis, Garnet, Memcached) shared by all application workers. Provides a single coherent cache view across the application fleet (~0.5 ms latency), partitioned via Consistent or Rendezvous Hashing (Module 08).
+4. **Distributed Shared Cache (L2 Cache)**: A partitioned cluster of dedicated memory nodes (Redis, Garnet, Memcached) shared by all application workers. Provides a single coherent cache view across the application fleet (~0.5 ms latency), partitioned via Consistent or Rendezvous Hashing (Module 09).
 5. **Storage Engine Internal Cache**: The database's own B+Tree Buffer Pool or LSM-Tree Block Cache + OS Page Cache in RAM.
 
 ---
@@ -60,7 +60,7 @@ Which entry should be evicted to maximize the future hit ratio?
 2. **LRU (Least Recently Used)**: Evicts the item that has gone the longest time without being accessed. Implemented in $O(1)$ time per `Get`/`Put` by combining a **Hash Map** (`Key -> DoublyLinkedListNode`) with a **Doubly Linked List** ordered by access recency (every `Get` splices the node to the head of the list; eviction drops the tail node).
    - *The fatal flaw of pure LRU*: **Scan Pollution**. If a background batch job performs a one-time scan over 1 million cold records, those 1 million one-hit-wonder items are placed at the head of the LRU list and **evict your entire hot working set**!
 3. **LFU (Least Frequently Used)**: Counts how many times each item has been requested and evicts the item with the lowest access count. LFU resists scan pollution, but pure LFU suffers from **Frequency Aging (Cache Stagnation)**: an item that was accessed 1,000,000 times during last week's marketing campaign accumulates such a high count that it sits in the cache forever, even after nobody requests it anymore.
-4. **Window-TinyLFU (`W-TinyLFU`)**: Introduced by Einziger et al. (2017) and used in production libraries like Caffeine (Java) and Ristretto (Go)[^tinylfu-2017], `W-TinyLFU` solves both scan pollution and frequency aging at once! It places a tiny **Window LRU** (`1%` of cache size) in front of a **Segmented LRU (SLRU)** main cache (`99%` of cache size), separated by a **Count-Min Sketch (Module 09) Admission Filter** with periodic counter halving (aging):
+4. **Window-TinyLFU (`W-TinyLFU`)**: Introduced by Einziger et al. (2017) and used in production libraries like Caffeine (Java) and Ristretto (Go)[^tinylfu-2017], `W-TinyLFU` solves both scan pollution and frequency aging at once! It places a tiny **Window LRU** (`1%` of cache size) in front of a **Segmented LRU (SLRU)** main cache (`99%` of cache size), separated by a **Count-Min Sketch (Module 10) Admission Filter** with periodic counter halving (aging):
    - When an item is evicted from the 1% Window LRU, it is only admitted into the main 99% cache if its estimated frequency in the Count-Min Sketch is strictly higher than the frequency of the victim at the tail of the main cache! One-time scans flow through the 1% window and are discarded without ever touching the 99% hot working set, while halved counters smoothly age out yesterday's spikes.
 
 ---
@@ -90,7 +90,7 @@ Every single subsequent request for that non-existent key *also* misses Redis an
 
 **Defenses against Cache Penetration:**
 1. **Negative Caching (`Null / Sentinel Object` with short TTL)**: When the database returns `0 rows` for `DeviceId = X`, explicitly cache a sentinel marker (`"__NOT_FOUND__"`) in Redis with a short TTL (say `30 to 60 seconds`) so repeated requests for the same missing key hit Redis.
-2. **Bloom Filter Shielding (Module 09)**: If the attacker generates a brand-new random GUID on every request, negative caching alone won't save you because no GUID repeats! Pin a compact **Bloom Filter** of all valid existing IDs in memory (or in Redis). Before checking the cache or DB, check `if (!bloomFilter.MightContain(id)) return 404;`; blocking 99%+ of random penetration queries in nanoseconds.
+2. **Bloom Filter Shielding (Module 10)**: If the attacker generates a brand-new random GUID on every request, negative caching alone won't save you because no GUID repeats! Pin a compact **Bloom Filter** of all valid existing IDs in memory (or in Redis). Before checking the cache or DB, check `if (!bloomFilter.MightContain(id)) return 404;`; blocking 99%+ of random penetration queries in nanoseconds.
 
 ### Failure Mode 3: Cache Avalanche (Mass Simultaneous Expiration or Shard Loss)
 
@@ -99,7 +99,7 @@ At `01:00:00`, all 500,000 keys expire in the exact same second; or a Redis shar
 
 **Defenses against Cache Avalanche:**
 1. **TTL Jitter**: Always add random jitter to cache expiration times (`actualTtl = baseTtl + Random.Shared.Next(0, baseTtl / 5)`, e.g. `60 min + random(0..12 min)`) so keys loaded together expire smoothly over a wide window.
-2. **Two-Tier L1 + L2 Caching + Circuit Breaker**: Pair the distributed L2 Redis cache with a small in-process L1 cache (`W-TinyLFU`) and protect the database behind a concurrency **Bulkhead / Rate Limiter** (Module 12) so that if a Redis shard dies, the database only accepts its safe maximum QPS and sheds excess load gracefully rather than crashing.
+2. **Two-Tier L1 + L2 Caching + Circuit Breaker**: Pair the distributed L2 Redis cache with a small in-process L1 cache (`W-TinyLFU`) and protect the database behind a concurrency **Bulkhead / Rate Limiter** (Module 14) so that if a Redis shard dies, the database only accepts its safe maximum QPS and sheds excess load gracefully rather than crashing.
 
 ### Failure Mode 4: Stale-Cache Race Condition on Concurrent Read/Write
 
@@ -142,7 +142,7 @@ On the read/write path, **Cache-Aside** loads lazily on miss and invalidates on 
 For eviction, pure **LRU** suffers from scan pollution and pure **LFU** suffers from frequency stagnation, whereas **`W-TinyLFU`** uses a Count-Min Sketch admission filter to keep both out of the main working set.
 Finally, production caches require explicit defenses against **Stampedes** (via `Singleflight` coalescing, leases, and logical Stale-While-Revalidate expiration), **Penetration** (via negative caching and Bloom filters), **Avalanches** (via TTL jitter), and **Stale Write Races** (via lease/version tokens on cache population).
 
-To test your understanding before moving to Module 12, analyze this changed case: an engineer implements a Cache-Aside update handler as **`1. Delete Cache(key)` -> `2. Update Database(key, newValue)`** (deleting from the cache *before* updating the database, instead of *after*).
+To test your understanding before moving to Module 14, analyze this changed case: an engineer implements a Cache-Aside update handler as **`1. Delete Cache(key)` -> `2. Update Database(key, newValue)`** (deleting from the cache *before* updating the database, instead of *after*).
 Trace what happens when a concurrent reader requests `key` just 1 millisecond after Step 1 (`Delete Cache`) completes, while Step 2 (`Update Database`) is still executing and takes 15 milliseconds to commit.
 Why does this race happen on *almost every single concurrent read* (unlike the rare slow-reader race in `Update DB -> Delete Cache`), and how would a **Delayed Double Delete** or **Lease Token** behave here?
 If you cannot trace that timeline immediately, review **Section 4** before continuing.

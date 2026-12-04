@@ -1,31 +1,25 @@
-# 14: Domain-Driven Design and Software Architecture Patterns
+# 16: Domain-Driven Design and Software Architecture Patterns
 
 Distributed systems fail from the outside in when network links partition or storage engines saturate, but they fail from the *inside out* when their domain boundaries, module dependencies, and class abstractions rot into an unmaintainable ball of mud.
 A Principal engineer must be fluent at every altitude of software design: from object-oriented **SOLID principles** and **Gang of Four (GoF) design patterns** inside a single codebase, to Martin Fowler's **Domain Logic patterns** (`Transaction Script`, `Domain Model`, `Service Layer`), up to Eric Evans's **Domain-Driven Design (DDD)** (`Ubiquitous Language`, `Bounded Contexts`, `Aggregates`), and finally across cloud structural, migration, and data-residency patterns (`Gateway Routing/Aggregation/Offloading`, `Backends for Frontends`, `Sidecar`, `Ambassador`, `Anti-Corruption Layer`, `Strangler Fig`, `Valet Key`, `Geode`, and `Privacy Mapping Tables`).
 This module connects all four altitudes into a unified architectural discipline.
 
-> **Prerequisite:** [Module 07: Indexes and Data Modeling: SQL vs NoSQL](./07-indexes-and-data-modeling-sql-vs-nosql.md) and [Module 13: Microservices, Messaging, and Event-Driven Architecture](./13-microservices-messaging-and-event-driven-architecture.md).
+> **Prerequisite:** [Module 08: Indexes and Data Modeling: SQL vs NoSQL](./08-indexes-and-data-modeling-sql-vs-nosql.md), [Module 12: Distributed Identity, Authorization, and Cryptography](./12-distributed-identity-authorization-and-cryptography.md), and [Module 15: Microservices, Messaging, and Event-Driven Architecture](./15-microservices-messaging-and-event-driven-architecture.md).
 
 ---
 
-## 1. OOP principles, SOLID in the large, and UML communication
+## 1. SOLID boundaries and composition in the large
 
-Object-oriented design uses **encapsulation** (bundling state with the behavior that mutates it behind an access boundary), **abstraction**, **polymorphism**, and **composition** to keep software changeable over time[^hf-dp][^clean-code].
-Before reaching for any named pattern, anchor the core design principles from *Head First Design Patterns* and Robert C. Martin's **SOLID** principles as architectural rules rather than textbook slogans[^hf-dp][^clean-code]:
+Before reaching for named design patterns or splitting a codebase into microservices, anchor two structural habits that prevent internal coupling rot[^hf-dp][^clean-code]:
+- **Isolate axes of change behind narrow contracts**: Identify the parts of a workflow that vary independently, such as a rollout rule evaluator, a retry policy, or a cloud storage driver, and place them behind focused interfaces owned by the calling domain.
+- **Compose collaborators instead of extending deep base classes**: Deep inheritance hierarchies break when two dimensions of behavior vary independently, because changing a base class alters every subclass silently. Composing small focused collaborators (`RolloutValidator`, `RetryPolicy`, `TelemetrySink`) keeps behavior explicit and easy to test with simple state-based fakes.
 
-- **Encapsulate what varies**: Identify the aspect of a workflow that changes frequently (such as a pricing formula, a storage provider, or an applicability rule) and isolate it behind a stable contract so the surrounding orchestration code never has to be edited when a new variant arrives.
-- **Favor composition over inheritance (`Has-A` beats `Is-A`)**: Deep inheritance hierarchies are brittle because changing a base class silently alters every subclass and forces awkward overrides when two axes of behavior vary independently. Composing small focused collaborators (`RolloutValidator`, `RetryPolicy`, `TelemetrySink`) lets you mix and match behavior at runtime or compile time without class explosion.
-- **The Law of Demeter (Principle of Least Knowledge: "Don't talk to strangers")**: A method on object `A` should invoke methods only on `A` itself, parameters passed into the method, objects `A` instantiates, or `A`'s direct component fields; never chaining through internal sub-objects (`order.Customer.Account.BillingAddress.Validator.Validate()`), which couples `A` to the internal structure of three intermediate classes.
-- **The Hollywood Principle ("Don't call us, we'll call you")**: High-level frameworks and domain orchestrators control the overall execution flow and invoke low-level plug-in hooks when needed, preventing low-level components from calling back up into high-level state arbitrarily.
-
-Applied at the module and service boundary, the five **SOLID** principles prevent coupling rot:
-1. **Single Responsibility Principle (SRP)**: A module or class should have *only one reason to change* (more precisely, it should be accountable to only one business actor or operational concern). Separating domain validation logic from SQL persistence and HTTP formatting ensures a database migration never breaks domain unit tests.
-2. **Open/Closed Principle (OCP)**: A component should be *open for extension, but closed for modification*: adding a new rollout rule type or notification channel should mean adding a new class implementing an interface, not editing a 600-line `switch` statement across five files.
-3. **Liskov Substitution Principle (LSP)**: Any subtype or interface implementation must honor the full behavioral contract (preconditions, postconditions, and invariants) expected by callers of the base abstraction. A `ReadOnlyRepository` inheriting from `IRepository` and throwing `NotSupportedException` on `.Save()` violates LSP and plants a runtime landmine.
-4. **Interface Segregation Principle (ISP)**: Callers should not be forced to depend on methods they do not use. Split bloated "god interfaces" (`IDeviceService` with 40 methods) into role-specific contracts (`IDeviceProvisioner`, `IDeviceHealthReader`, `IDeviceCommandSender`).
-5. **Dependency Inversion Principle (DIP)**: High-level business policy modules must **not** depend on low-level infrastructure modules (SQL, Redis, Kafka SDKs); both must depend on abstractions owned by the high-level domain layer.
-
-*(A note on **UML diagrams**: You do not need formal CASE tools, but knowing when to sketch each of the four core UML diagram types keeps design docs sharp: **Use Case Diagrams** capture external actors and functional goals; **Class Diagrams** capture static entity relationships and composition/inheritance; **Sequence Diagrams** capture time-ordered message exchanges and race conditions across components; and **Activity Diagrams** capture branching control-flow state machines.)*
+Applied across module and service boundaries, the five **SOLID** principles act as architectural guardrails rather than classroom slogans[^clean-code]:
+1. **Single Responsibility Principle (SRP)**: A module or class should be accountable to a single operational concern or business actor. Separating domain validation rules from SQL persistence and HTTP transport formatting ensures that a schema migration never breaks domain logic tests.
+2. **Open/Closed Principle (OCP)**: Adding a new rollout rule operator or notification channel should mean adding a new type implementing a stable contract rather than editing a 600-line `switch` statement scattered across five files.
+3. **Liskov Substitution Principle (LSP)**: Every implementation of an abstraction must honor its full behavioral contract, including preconditions, postconditions, and invariants. A `ReadOnlyRepository` implementing `IRepository` and throwing `NotSupportedException` on `.Save()` violates LSP and plants a runtime failure.
+4. **Interface Segregation Principle (ISP)**: Callers should never depend on methods they do not invoke. Split broad "god interfaces" (`IDeviceService` with 40 methods) into role-specific contracts (`IDeviceProvisioner`, `IDeviceHealthReader`, `IDeviceCommandSender`).
+5. **Dependency Inversion Principle (DIP)**: High-level business policy modules must not depend on low-level infrastructure SDKs (SQL, Redis, Kafka). Both depend on domain-owned abstractions so core policy rules execute in memory without infrastructure dependencies.
 
 ---
 
@@ -80,7 +74,7 @@ Inside a rich Core Bounded Context, Tactical DDD enforces invariants using four 
 - **Aggregate and Aggregate Root**: The single most important tactical rule in DDD! An **Aggregate** is a cluster of Entities and Value Objects (for example, a `Rollout` root entity together with its `RolloutPhase` list and `SafetyThreshold` value objects) that acts as a **single atomic transactional consistency boundary**[^evans-ddd]:
   1. External code may hold references only to the **Aggregate Root** (`Rollout`), never mutating internal child entities directly behind the root's back.
   2. Every invariant inside the Aggregate is enforced synchronously in memory whenever a command method on the Aggregate Root (`rollout.AdvanceToNextPhase(metrics)`) executes.
-  3. **One Aggregate = One Database Transaction / One Partition Key**: Never modify multiple Aggregates inside a single cross-partition transaction; instead, keep Aggregates small, reference other Aggregates *by ID only* (`Guid TargetGroupId`, not a direct object graph reference!), and coordinate changes across Aggregates asynchronously via **Domain Events** and **Transactional Outbox / Sagas** (Module 13).
+  3. **One Aggregate = One Database Transaction / One Partition Key**: Never modify multiple Aggregates inside a single cross-partition transaction; instead, keep Aggregates small, reference other Aggregates *by ID only* (`Guid TargetGroupId`, not a direct object graph reference!), and coordinate changes across Aggregates asynchronously via **Domain Events** and **Transactional Outbox / Sagas** (Module 15).
 - **Repository**: An interface defined in the domain layer (`IRolloutRepository`) that loads and saves **whole Aggregates** by ID, hiding the underlying Data Mapper and database queries.
 
 ---

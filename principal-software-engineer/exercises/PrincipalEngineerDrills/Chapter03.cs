@@ -1,224 +1,235 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace PrincipalEngineerDrills;
 
 [TestClass]
 public sealed class Chapter03
 {
     [TestMethod]
-    public void Strict_quorum_reads_latest_version_and_triggers_read_repair_on_stale_replicas()
+    public void Lamport_clock_preserves_causal_order_and_breaks_ties_deterministically()
     {
-        QuorumReplicaCluster cluster = new QuorumReplicaCluster(replicaCount: 3);
+        LamportClock nodeA = new LamportClock("node-a");
+        LamportClock nodeB = new LamportClock("node-b");
 
-        bool writeOk = cluster.WriteStrictQuorum("k1", new VersionedValue(Version: 2, Value: "v2"), writeQuorum: 2, healthyMask: [true, true, false]);
-        VersionedValue? readResult = cluster.ReadWithRepair("k1", readQuorum: 2, healthyMask: [false, true, true]);
+        LamportTimestamp sendTs = nodeA.Tick();
+        LamportTimestamp recvTs = nodeB.Receive(sendTs);
+        LamportTimestamp concurrentOnA = nodeA.Tick();
 
-        Assert.IsTrue(writeOk);
-        Assert.IsNotNull(readResult);
-        Assert.AreEqual(2, readResult.Value.Version);
-        Assert.AreEqual("v2", readResult.Value.Value);
-        Assert.AreEqual(2, cluster.GetReplicaRaw("k1", replicaIndex: 2)?.Version);
+        Assert.IsLessThan(0, sendTs.CompareTo(recvTs));
+        Assert.AreEqual(concurrentOnA.Counter, recvTs.Counter);
+        Assert.IsLessThan(0, concurrentOnA.CompareTo(recvTs));
     }
 
     [TestMethod]
-    public void Sloppy_quorum_stores_hint_on_surrogate_and_replays_during_hinted_handoff()
+    public void Vector_clock_distinguishes_causal_succession_from_concurrent_conflict()
     {
-        QuorumReplicaCluster cluster = new QuorumReplicaCluster(replicaCount: 3);
+        VectorClock replica0 = new VectorClock(nodeIndex: 0, replicaCount: 3);
+        VectorClock replica1 = new VectorClock(nodeIndex: 1, replicaCount: 3);
 
-        bool sloppyOk = cluster.WriteSloppyQuorum("k1", new VersionedValue(Version: 5, Value: "v5"), writeQuorum: 2, primaryHealthy: [true, false, false]);
-        Assert.IsTrue(sloppyOk);
-        Assert.IsNull(cluster.GetReplicaRaw("k1", replicaIndex: 1));
+        int[] v1 = replica0.Tick();
+        int[] v2OnReplica1 = replica1.Receive(v1);
+        int[] concurrentOnReplica0 = replica0.Tick();
 
-        cluster.ReplayHints();
-        Assert.AreEqual("v5", cluster.GetReplicaRaw("k1", replicaIndex: 1)?.Value);
+        Assert.AreEqual(CausalRelation.HappensBefore, VectorClock.Compare(v1, v2OnReplica1));
+        Assert.AreEqual(CausalRelation.HappensAfter, VectorClock.Compare(v2OnReplica1, v1));
+        Assert.AreEqual(CausalRelation.Concurrent, VectorClock.Compare(v2OnReplica1, concurrentOnReplica0));
     }
 
     [TestMethod]
-    public void Merkle_tree_isolates_divergent_key_bucket_in_logarithmic_comparisons()
+    public void Hybrid_logical_clock_stays_monotonic_when_wall_clock_steps_backward()
     {
-        string[] replicaA = ["a:1", "b:1", "c:1", "d:1", "e:1", "f:1", "g:1", "h:1"];
-        string[] replicaB = ["a:1", "b:1", "c:1", "d:1", "e:1", "f:999", "g:1", "h:1"];
+        HybridLogicalClock hlc = new HybridLogicalClock("node-1");
 
-        MerkleNode treeA = MerkleTree.Build(replicaA);
-        MerkleNode treeB = MerkleTree.Build(replicaB);
+        HlcTimestamp t1 = hlc.Now(wallClockMs: 1_000);
+        HlcTimestamp t2 = hlc.Now(wallClockMs: 950);
+        HlcTimestamp remoteAhead = new HlcTimestamp(PhysicalTimeMs: 1_200, LogicalCounter: 3, NodeId: "node-2");
+        HlcTimestamp t3 = hlc.Receive(remoteAhead, localWallClockMs: 1_010);
 
-        List<int> differingLeaves = new List<int>();
-        MerkleTree.FindDifferingBuckets(treeA, treeB, differingLeaves);
-
-        Assert.HasCount(1, differingLeaves);
-        Assert.AreEqual(5, differingLeaves[0]);
+        Assert.IsLessThan(0, t1.CompareTo(t2));
+        Assert.AreEqual(1_000, t2.PhysicalTimeMs);
+        Assert.AreEqual(1, t2.LogicalCounter);
+        Assert.AreEqual(1_200, t3.PhysicalTimeMs);
+        Assert.AreEqual(4, t3.LogicalCounter);
     }
 }
 
-file readonly record struct VersionedValue(long Version, string Value);
-
-file sealed class QuorumReplicaCluster
+file readonly record struct LamportTimestamp(long Counter, string NodeId) : IComparable<LamportTimestamp>
 {
-    private readonly Dictionary<string, VersionedValue>[] _replicas;
-    private readonly List<(int TargetReplica, string Key, VersionedValue Value)> _hints = new List<(int, string, VersionedValue)>();
-
-    public QuorumReplicaCluster(int replicaCount)
+    public int CompareTo(LamportTimestamp other)
     {
-        _replicas = new Dictionary<string, VersionedValue>[replicaCount];
-        for (int i = 0; i < replicaCount; i++)
+        int cmp = Counter.CompareTo(other.Counter);
+        if (cmp != 0)
         {
-            _replicas[i] = new Dictionary<string, VersionedValue>(StringComparer.Ordinal);
-        }
-    }
-
-    public VersionedValue? GetReplicaRaw(string key, int replicaIndex)
-    {
-        if (_replicas[replicaIndex].TryGetValue(key, out VersionedValue val))
-        {
-            return val;
+            return cmp;
         }
 
-        return null;
-    }
-
-    public bool WriteStrictQuorum(string key, VersionedValue val, int writeQuorum, ReadOnlySpan<bool> healthyMask)
-    {
-        int acks = 0;
-        for (int i = 0; i < _replicas.Length; i++)
-        {
-            if (healthyMask[i])
-            {
-                _replicas[i][key] = val;
-                acks++;
-            }
-        }
-
-        return acks >= writeQuorum;
-    }
-
-    public bool WriteSloppyQuorum(string key, VersionedValue val, int writeQuorum, ReadOnlySpan<bool> primaryHealthy)
-    {
-        int acks = 0;
-        for (int i = 0; i < _replicas.Length; i++)
-        {
-            if (primaryHealthy[i])
-            {
-                _replicas[i][key] = val;
-                acks++;
-            }
-            else if (acks < writeQuorum)
-            {
-                _hints.Add((i, key, val));
-                acks++;
-            }
-        }
-
-        return acks >= writeQuorum;
-    }
-
-    public void ReplayHints()
-    {
-        foreach ((int targetReplica, string key, VersionedValue val) in _hints)
-        {
-            _replicas[targetReplica][key] = val;
-        }
-
-        _hints.Clear();
-    }
-
-    public VersionedValue? ReadWithRepair(string key, int readQuorum, ReadOnlySpan<bool> healthyMask)
-    {
-        List<(int ReplicaIndex, VersionedValue? Val)> responses = new List<(int, VersionedValue?)>();
-        for (int i = 0; i < _replicas.Length && responses.Count < readQuorum; i++)
-        {
-            if (healthyMask[i])
-            {
-                VersionedValue? v = GetReplicaRaw(key, i);
-                responses.Add((i, v));
-            }
-        }
-
-        if (responses.Count < readQuorum)
-        {
-            return null;
-        }
-
-        VersionedValue? latest = null;
-        foreach ((int _, VersionedValue? candidate) in responses)
-        {
-            if (candidate.HasValue && (!latest.HasValue || candidate.Value.Version > latest.Value.Version))
-            {
-                latest = candidate.Value;
-            }
-        }
-
-        if (latest.HasValue)
-        {
-            foreach ((int replicaIdx, VersionedValue? candidate) in responses)
-            {
-                if (!candidate.HasValue || candidate.Value.Version < latest.Value.Version)
-                {
-                    _replicas[replicaIdx][key] = latest.Value;
-                }
-            }
-        }
-
-        return latest;
+        return string.CompareOrdinal(NodeId, other.NodeId);
     }
 }
 
-file sealed record MerkleNode(string HashHex, int? LeafBucketIndex, MerkleNode? Left, MerkleNode? Right);
-
-file static class MerkleTree
+file sealed class LamportClock
 {
-    public static MerkleNode Build(ReadOnlySpan<string> bucketPayloads)
-    {
-        List<MerkleNode> currentLevel = new List<MerkleNode>(bucketPayloads.Length);
-        for (int i = 0; i < bucketPayloads.Length; i++)
-        {
-            currentLevel.Add(new MerkleNode(ComputeSha256(bucketPayloads[i]), i, null, null));
-        }
+    private readonly string _nodeId;
+    private long _counter;
 
-        while (currentLevel.Count > 1)
+    public LamportClock(string nodeId)
+    {
+        _nodeId = nodeId;
+    }
+
+    public LamportTimestamp Tick()
+    {
+        _counter++;
+        return new LamportTimestamp(_counter, _nodeId);
+    }
+
+    public LamportTimestamp Receive(LamportTimestamp incoming)
+    {
+        _counter = Math.Max(_counter, incoming.Counter) + 1;
+        return new LamportTimestamp(_counter, _nodeId);
+    }
+}
+
+file enum CausalRelation
+{
+    Equal,
+    HappensBefore,
+    HappensAfter,
+    Concurrent
+}
+
+file sealed class VectorClock
+{
+    private readonly int _nodeIndex;
+    private readonly int[] _vector;
+
+    public VectorClock(int nodeIndex, int replicaCount)
+    {
+        _nodeIndex = nodeIndex;
+        _vector = new int[replicaCount];
+    }
+
+    public int[] Tick()
+    {
+        _vector[_nodeIndex]++;
+        return (int[])_vector.Clone();
+    }
+
+    public int[] Receive(ReadOnlySpan<int> incoming)
+    {
+        for (int i = 0; i < _vector.Length; i++)
         {
-            List<MerkleNode> nextLevel = new List<MerkleNode>((currentLevel.Count + 1) / 2);
-            for (int i = 0; i < currentLevel.Count; i += 2)
+            if (incoming[i] > _vector[i])
             {
-                MerkleNode left = currentLevel[i];
-                MerkleNode right = (i + 1 < currentLevel.Count) ? currentLevel[i + 1] : left;
-                string combinedHash = ComputeSha256(left.HashHex + ":" + right.HashHex);
-                nextLevel.Add(new MerkleNode(combinedHash, null, left, right));
+                _vector[i] = incoming[i];
             }
-
-            currentLevel = nextLevel;
         }
 
-        return currentLevel[0];
+        _vector[_nodeIndex]++;
+        return (int[])_vector.Clone();
     }
 
-    public static void FindDifferingBuckets(MerkleNode nodeA, MerkleNode nodeB, List<int> differingBuckets)
+    public static CausalRelation Compare(ReadOnlySpan<int> left, ReadOnlySpan<int> right)
     {
-        if (string.Equals(nodeA.HashHex, nodeB.HashHex, StringComparison.Ordinal))
+        bool leftLess = false;
+        bool rightLess = false;
+
+        for (int i = 0; i < left.Length; i++)
         {
-            return;
+            if (left[i] < right[i])
+            {
+                leftLess = true;
+            }
+            else if (left[i] > right[i])
+            {
+                rightLess = true;
+            }
         }
 
-        if (nodeA.LeafBucketIndex.HasValue)
+        if (!leftLess && !rightLess)
         {
-            differingBuckets.Add(nodeA.LeafBucketIndex.Value);
-            return;
+            return CausalRelation.Equal;
         }
 
-        if (nodeA.Left is not null && nodeB.Left is not null)
+        if (leftLess && !rightLess)
         {
-            FindDifferingBuckets(nodeA.Left, nodeB.Left, differingBuckets);
+            return CausalRelation.HappensBefore;
         }
 
-        if (nodeA.Right is not null && nodeB.Right is not null)
+        if (rightLess && !leftLess)
         {
-            FindDifferingBuckets(nodeA.Right, nodeB.Right, differingBuckets);
+            return CausalRelation.HappensAfter;
         }
+
+        return CausalRelation.Concurrent;
+    }
+}
+
+file readonly record struct HlcTimestamp(long PhysicalTimeMs, int LogicalCounter, string NodeId) : IComparable<HlcTimestamp>
+{
+    public int CompareTo(HlcTimestamp other)
+    {
+        int ptCmp = PhysicalTimeMs.CompareTo(other.PhysicalTimeMs);
+        if (ptCmp != 0)
+        {
+            return ptCmp;
+        }
+
+        int lCmp = LogicalCounter.CompareTo(other.LogicalCounter);
+        if (lCmp != 0)
+        {
+            return lCmp;
+        }
+
+        return string.CompareOrdinal(NodeId, other.NodeId);
+    }
+}
+
+file sealed class HybridLogicalClock
+{
+    private readonly string _nodeId;
+    private long _lastPhysicalMs;
+    private int _logicalCounter;
+
+    public HybridLogicalClock(string nodeId)
+    {
+        _nodeId = nodeId;
     }
 
-    private static string ComputeSha256(string input)
+    public HlcTimestamp Now(long wallClockMs)
     {
-        byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexString(bytes);
+        if (wallClockMs > _lastPhysicalMs)
+        {
+            _lastPhysicalMs = wallClockMs;
+            _logicalCounter = 0;
+        }
+        else
+        {
+            _logicalCounter++;
+        }
+
+        return new HlcTimestamp(_lastPhysicalMs, _logicalCounter, _nodeId);
+    }
+
+    public HlcTimestamp Receive(HlcTimestamp messageTs, long localWallClockMs)
+    {
+        long maxPhysical = Math.Max(localWallClockMs, Math.Max(_lastPhysicalMs, messageTs.PhysicalTimeMs));
+        if (maxPhysical == _lastPhysicalMs && maxPhysical == messageTs.PhysicalTimeMs)
+        {
+            _logicalCounter = Math.Max(_logicalCounter, messageTs.LogicalCounter) + 1;
+        }
+        else if (maxPhysical == _lastPhysicalMs)
+        {
+            _logicalCounter++;
+        }
+        else if (maxPhysical == messageTs.PhysicalTimeMs)
+        {
+            _logicalCounter = messageTs.LogicalCounter + 1;
+        }
+        else
+        {
+            _logicalCounter = 0;
+        }
+
+        _lastPhysicalMs = maxPhysical;
+        return new HlcTimestamp(_lastPhysicalMs, _logicalCounter, _nodeId);
     }
 }

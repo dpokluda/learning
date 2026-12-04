@@ -4,234 +4,160 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter21
 {
     [TestMethod]
-    public void One_dimensional_zero_one_knapsack_maximizes_profit_and_greedy_fails_on_indivisible_items()
+    public void Tenant_batch_coalescer_eliminates_per_blob_fanout_flush_amplification()
     {
-        int[] weights = [3, 2, 2];
-        int[] profits = [4, 3, 3];
+        TenantBatchCoalescer coalescer = new TenantBatchCoalescer(flushThresholdBytes: 1_000, maxAgeMs: 60_000);
 
-        int optimalProfit = DynamicProgrammingAndPatterns.SolveZeroOneKnapsack(weights, profits, capacity: 4);
-        Assert.AreEqual(6, optimalProfit);
+        // Simulate 10 mixed blobs, each containing 50 small tenants (100 bytes per tenant per blob).
+        // Naive flushing would perform 10 * 50 = 500 small flushes!
+        // Coalescing until 1,000 bytes performs only 50 flushes total (a 10x reduction in I/O calls).
+        for (int blobIdx = 0; blobIdx < 10; blobIdx++)
+        {
+            for (int t = 0; t < 50; t++)
+            {
+                coalescer.AppendEvent($"tenant-{t}", payloadBytes: 100, nowMs: blobIdx * 1_000);
+            }
+        }
+
+        Assert.AreEqual(50, coalescer.CompletedFlushCount);
+        Assert.AreEqual(50_000L, coalescer.TotalBytesFlushed);
     }
 
     [TestMethod]
-    public void Greedy_interval_scheduling_and_merge_intervals_handle_time_windows_optimally()
+    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
     {
-        (int Start, int End)[] intervals = [(1, 4), (2, 3), (3, 6), (5, 7), (6, 8)];
-        int maxNonOverlapping = DynamicProgrammingAndPatterns.MaxNonOverlappingIntervals(intervals);
-        Assert.AreEqual(3, maxNonOverlapping);
+        DeficitRoundRobinScheduler<string> scheduler = new DeficitRoundRobinScheduler<string>();
+        scheduler.RegisterTenant("mega-tenant", weightQuantum: 100);
+        scheduler.RegisterTenant("small-hospital", weightQuantum: 100);
 
-        IReadOnlyList<(int Start, int End)> merged = DynamicProgrammingAndPatterns.MergeOverlappingIntervals(intervals);
-        Assert.HasCount(1, merged);
-        Assert.AreEqual((1, 8), merged[0]);
+        for (int i = 0; i < 50; i++)
+        {
+            scheduler.Enqueue("mega-tenant", $"mega-job-{i}", workCost: 100);
+        }
 
-        (int To, long Weight)[][] mstGraph =
-        [
-            [(1, 4), (2, 1)],
-            [(0, 4), (2, 2), (3, 5)],
-            [(0, 1), (1, 2), (3, 8)],
-            [(1, 5), (2, 8)]
-        ];
-        long? mstWeight = DynamicProgrammingAndPatterns.PrimMinimumSpanningTreeWeight(mstGraph);
-        Assert.AreEqual(8L, mstWeight);
-    }
+        scheduler.Enqueue("small-hospital", "urgent-patch", workCost: 100);
 
-    [TestMethod]
-    public void Monotonic_stack_and_sliding_window_and_two_heaps_execute_in_optimal_bounds()
-    {
-        int[] nextGreater = DynamicProgrammingAndPatterns.NextGreaterElements([2, 1, 5, 3, 6]);
-        CollectionAssert.AreEqual(new[] { 5, 5, 6, 6, -1 }, nextGreater);
+        Assert.IsTrue(scheduler.TryDequeueNext(out string? firstTenant, out _));
+        Assert.AreEqual("mega-tenant", firstTenant);
 
-        int longestKDistinct = DynamicProgrammingAndPatterns.LongestSubstringWithAtMostKDistinct("araaci", k: 2);
-        Assert.AreEqual(4, longestKDistinct);
-
-        StreamingMedianTracker medianTracker = new StreamingMedianTracker();
-        medianTracker.Add(10);
-        medianTracker.Add(20);
-        Assert.AreEqual(15.0, medianTracker.GetMedian(), 0.001);
-        medianTracker.Add(12);
-        Assert.AreEqual(12.0, medianTracker.GetMedian(), 0.001);
+        // On the very next quantum, small-hospital is served immediately instead of waiting behind 49 mega-tenant jobs!
+        Assert.IsTrue(scheduler.TryDequeueNext(out string? secondTenant, out string? secondPayload));
+        Assert.AreEqual("small-hospital", secondTenant);
+        Assert.AreEqual("urgent-patch", secondPayload);
     }
 }
 
-file static class DynamicProgrammingAndPatterns
+file sealed class TenantBatchCoalescer
 {
-    public static int SolveZeroOneKnapsack(ReadOnlySpan<int> weights, ReadOnlySpan<int> profits, int capacity)
+    private readonly int _flushThresholdBytes;
+    private readonly long _maxAgeMs;
+    private readonly Dictionary<string, (int Bytes, long FirstSeenMs)> _buffers =
+        new Dictionary<string, (int, long)>(StringComparer.Ordinal);
+
+    public int CompletedFlushCount { get; private set; }
+
+    public long TotalBytesFlushed { get; private set; }
+
+    public TenantBatchCoalescer(int flushThresholdBytes, long maxAgeMs)
     {
-        int[] dp = new int[capacity + 1];
-        for (int i = 0; i < weights.Length; i++)
+        _flushThresholdBytes = flushThresholdBytes;
+        _maxAgeMs = maxAgeMs;
+    }
+
+    public void AppendEvent(string tenantId, int payloadBytes, long nowMs)
+    {
+        if (!_buffers.TryGetValue(tenantId, out (int Bytes, long FirstSeenMs) current))
         {
-            int w = weights[i];
-            int p = profits[i];
-            for (int c = capacity; c >= w; c--)
+            current = (0, nowMs);
+        }
+
+        int updatedBytes = current.Bytes + payloadBytes;
+        if (updatedBytes >= _flushThresholdBytes || (nowMs - current.FirstSeenMs) >= _maxAgeMs)
+        {
+            CompletedFlushCount++;
+            TotalBytesFlushed += updatedBytes;
+            _buffers.Remove(tenantId);
+        }
+        else
+        {
+            _buffers[tenantId] = (updatedBytes, current.FirstSeenMs);
+        }
+    }
+}
+
+file sealed class DeficitRoundRobinScheduler<TPayload>
+{
+    private sealed class TenantQueue
+    {
+        public string TenantId { get; }
+        public int Quantum { get; }
+        public int Deficit { get; set; }
+        public Queue<(TPayload Item, int Cost)> Items { get; } = new Queue<(TPayload, int)>();
+
+        public TenantQueue(string tenantId, int quantum)
+        {
+            TenantId = tenantId;
+            Quantum = quantum;
+        }
+    }
+
+    private readonly Dictionary<string, TenantQueue> _queues = new Dictionary<string, TenantQueue>(StringComparer.Ordinal);
+    private readonly Queue<TenantQueue> _activeList = new Queue<TenantQueue>();
+
+    public void RegisterTenant(string tenantId, int weightQuantum)
+    {
+        _queues[tenantId] = new TenantQueue(tenantId, weightQuantum);
+    }
+
+    public void Enqueue(string tenantId, TPayload item, int workCost)
+    {
+        TenantQueue q = _queues[tenantId];
+        bool wasEmpty = q.Items.Count == 0;
+        q.Items.Enqueue((item, workCost));
+        if (wasEmpty)
+        {
+            _activeList.Enqueue(q);
+        }
+    }
+
+    public bool TryDequeueNext(out string? tenantId, out TPayload? item)
+    {
+        int activeCount = _activeList.Count;
+        for (int i = 0; i < activeCount; i++)
+        {
+            TenantQueue current = _activeList.Dequeue();
+            current.Deficit += current.Quantum;
+
+            if (current.Items.TryPeek(out (TPayload Item, int Cost) head) && head.Cost <= current.Deficit)
             {
-                int candidate = dp[c - w] + p;
-                if (candidate > dp[c])
+                current.Items.Dequeue();
+                current.Deficit -= head.Cost;
+                if (current.Items.Count > 0)
                 {
-                    dp[c] = candidate;
+                    _activeList.Enqueue(current);
                 }
+                else
+                {
+                    current.Deficit = 0;
+                }
+
+                tenantId = current.TenantId;
+                item = head.Item;
+                return true;
             }
-        }
 
-        return dp[capacity];
-    }
-
-    public static int MaxNonOverlappingIntervals(ReadOnlySpan<(int Start, int End)> intervals)
-    {
-        (int Start, int End)[] sorted = intervals.ToArray();
-        Array.Sort(sorted, static (a, b) => a.End.CompareTo(b.End));
-
-        int count = 0;
-        int lastEnd = int.MinValue;
-        foreach ((int start, int end) in sorted)
-        {
-            if (start >= lastEnd)
+            if (current.Items.Count > 0)
             {
-                count++;
-                lastEnd = end;
-            }
-        }
-
-        return count;
-    }
-
-    public static IReadOnlyList<(int Start, int End)> MergeOverlappingIntervals(ReadOnlySpan<(int Start, int End)> intervals)
-    {
-        (int Start, int End)[] sorted = intervals.ToArray();
-        Array.Sort(sorted, static (a, b) => a.Start.CompareTo(b.Start));
-
-        List<(int Start, int End)> merged = new List<(int, int)>();
-        foreach ((int start, int end) in sorted)
-        {
-            if (merged.Count == 0 || start > merged[^1].End)
-            {
-                merged.Add((start, end));
+                _activeList.Enqueue(current);
             }
             else
             {
-                merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, end));
+                current.Deficit = 0;
             }
         }
 
-        return merged;
-    }
-
-    public static int[] NextGreaterElements(ReadOnlySpan<int> nums)
-    {
-        int[] result = new int[nums.Length];
-        Array.Fill(result, -1);
-        Stack<int> decreasingIndices = new Stack<int>();
-
-        for (int i = 0; i < nums.Length; i++)
-        {
-            while (decreasingIndices.Count > 0 && nums[i] > nums[decreasingIndices.Peek()])
-            {
-                int idx = decreasingIndices.Pop();
-                result[idx] = nums[i];
-            }
-
-            decreasingIndices.Push(i);
-        }
-
-        return result;
-    }
-
-    public static int LongestSubstringWithAtMostKDistinct(string text, int k)
-    {
-        Dictionary<char, int> charCounts = new Dictionary<char, int>();
-        int left = 0;
-        int maxLen = 0;
-
-        for (int right = 0; right < text.Length; right++)
-        {
-            char rCh = text[right];
-            charCounts[rCh] = charCounts.GetValueOrDefault(rCh) + 1;
-
-            while (charCounts.Count > k)
-            {
-                char lCh = text[left];
-                charCounts[lCh]--;
-                if (charCounts[lCh] == 0)
-                {
-                    charCounts.Remove(lCh);
-                }
-
-                left++;
-            }
-
-            maxLen = Math.Max(maxLen, right - left + 1);
-        }
-
-        return maxLen;
-    }
-
-    public static long? PrimMinimumSpanningTreeWeight((int To, long Weight)[][] adj)
-    {
-        if (adj.Length == 0)
-        {
-            return 0;
-        }
-
-        bool[] inMst = new bool[adj.Length];
-        PriorityQueue<(int To, long Weight), long> pq = new PriorityQueue<(int, long), long>();
-        inMst[0] = true;
-        int visited = 1;
-
-        foreach ((int next, long w) in adj[0])
-        {
-            pq.Enqueue((next, w), w);
-        }
-
-        long totalWeight = 0;
-        while (pq.TryDequeue(out (int To, long Weight) edge, out _) && visited < adj.Length)
-        {
-            if (inMst[edge.To])
-            {
-                continue;
-            }
-
-            inMst[edge.To] = true;
-            visited++;
-            totalWeight += edge.Weight;
-
-            foreach ((int next, long w) in adj[edge.To])
-            {
-                if (!inMst[next])
-                {
-                    pq.Enqueue((next, w), w);
-                }
-            }
-        }
-
-        return visited == adj.Length ? totalWeight : null;
-    }
-}
-
-file sealed class StreamingMedianTracker
-{
-    private readonly PriorityQueue<int, int> _lowerMaxHeap =
-        new PriorityQueue<int, int>(Comparer<int>.Create(static (a, b) => b.CompareTo(a)));
-    private readonly PriorityQueue<int, int> _upperMinHeap = new PriorityQueue<int, int>();
-
-    public void Add(int num)
-    {
-        _lowerMaxHeap.Enqueue(num, num);
-        int largestOfLower = _lowerMaxHeap.Dequeue();
-        _upperMinHeap.Enqueue(largestOfLower, largestOfLower);
-
-        if (_upperMinHeap.Count > _lowerMaxHeap.Count)
-        {
-            int smallestOfUpper = _upperMinHeap.Dequeue();
-            _lowerMaxHeap.Enqueue(smallestOfUpper, smallestOfUpper);
-        }
-    }
-
-    public double GetMedian()
-    {
-        if (_lowerMaxHeap.Count > _upperMinHeap.Count)
-        {
-            return _lowerMaxHeap.Peek();
-        }
-
-        return (_lowerMaxHeap.Peek() + _upperMinHeap.Peek()) / 2.0;
+        tenantId = null;
+        item = default;
+        return false;
     }
 }

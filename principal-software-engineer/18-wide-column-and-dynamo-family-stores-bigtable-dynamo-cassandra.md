@@ -1,20 +1,20 @@
-# 16: Wide-Column and Dynamo-Family Stores: BigTable, Dynamo, and Cassandra
+# 18: Wide-Column and Dynamo-Family Stores: BigTable, Dynamo, and Cassandra
 
 Between 2006 and 2010, three papers defined the architecture of every modern distributed NoSQL database: Google's **Bigtable: A Distributed Storage System for Structured Data** (Chang et al., 2006)[^bigtable-2006], Amazon's **Dynamo: Amazon's Highly Available Key-Value Store** (DeCandia et al., 2007)[^dynamo-2007], and Facebook's **Cassandra: A Decentralized Structured Storage System** (Lakshman and Malik, 2010)[^cassandra-2010].
 Studying these three systems side by side is one of the highest-leverage exercises in distributed systems engineering because they represent **three distinct points in the CAP and PACELC design space built from the exact same fundamental building blocks**:
-- **BigTable (`CP` / `PC-EC`)** chooses **strong single-row consistency** and **sorted range-partitioned tablets** by assigning each key range to a **single authoritative Tablet Server** at a time, coordinated by **Chubby** and backed by **GFS** (Module 15).
-- **Dynamo (`AP` / `PA-EL`)** chooses **100% write availability ("always-on")** and **zero single points of failure** by arranging nodes in a **masterless Consistent Hash Ring** with **sloppy quorums, hinted handoff, vector clocks, and Merkle tree anti-entropy** (Modules 02, 03, and 08).
+- **BigTable (`CP` / `PC-EC`)** chooses **strong single-row consistency** and **sorted range-partitioned tablets** by assigning each key range to a **single authoritative Tablet Server** at a time, coordinated by **Chubby** and backed by **GFS** (Module 17).
+- **Dynamo (`AP` / `PA-EL`)** chooses **100% write availability ("always-on")** and **zero single points of failure** by arranging nodes in a **masterless Consistent Hash Ring** with **sloppy quorums, hinted handoff, vector clocks, and Merkle tree anti-entropy** (Modules 03, 04, and 09).
 - **Cassandra (Tunable `PA-EL` to Quorum)** marries **Dynamo's masterless ring, gossip membership, and tunable quorums** with **BigTable's rich wide-column data model and LSM-Tree (`CommitLog + MemTable + SSTable + Bloom Filter`) storage engine**.
 
 This module walks through the internal architecture of all three systems and shows how to choose and model keys across them.
 
-> **Prerequisite:** [Module 02](./02-time-clocks-and-ordering-of-events.md), [Module 03](./03-replication-quorums-and-anti-entropy.md), [Module 06](./06-write-ahead-logs-and-storage-engines.md), [Module 08](./08-data-partitioning-and-hashing-schemes.md), [Module 09](./09-probabilistic-data-structures-at-scale.md), and [Module 15](./15-distributed-file-systems-and-coordination-gfs-hdfs-chubby.md).
+> **Prerequisite:** [Module 03](./03-time-clocks-and-ordering-of-events.md), [Module 04](./04-replication-quorums-and-anti-entropy.md), [Module 07](./07-write-ahead-logs-and-storage-engines.md), [Module 09](./09-data-partitioning-and-hashing-schemes.md), [Module 10](./10-probabilistic-data-structures-at-scale.md), and [Module 17](./17-distributed-file-systems-and-coordination-gfs-hdfs-chubby.md).
 
 ---
 
 ## 1. Google BigTable: CP wide-column storage on GFS and Chubby
 
-GFS (Module 15) solved storing huge multi-gigabyte files sequentially, but Google needed a system to store and query **billions of structured records**; such as every URL on the web (`Webtable`), Google Earth satellite imagery tiles, and per-user Personalized Search histories; with low-latency random reads and writes plus high-throughput MapReduce scans.
+GFS (Module 17) solved storing huge multi-gigabyte files sequentially, but Google needed a system to store and query **billions of structured records**; such as every URL on the web (`Webtable`), Google Earth satellite imagery tiles, and per-user Personalized Search histories; with low-latency random reads and writes plus high-throughput MapReduce scans.
 Chang et al. open the BigTable paper with one sentence that every Principal engineer should know verbatim[^bigtable-2006]:
 > *"A Bigtable is a sparse, distributed, persistent multi-dimensional sorted map."*
 
@@ -35,7 +35,7 @@ Every piece of that 3-tuple carries specific architectural rules[^bigtable-2006]
 ### The Three-Level Tablet Location Hierarchy
 
 How does a BigTable client find which **Tablet Server** currently hosts the Tablet containing a given `rowKey`, without asking the single BigTable Master on every read or write?
-BigTable uses a brilliant **three-level B+Tree-like location hierarchy** rooted in **Chubby** (Module 15)[^bigtable-2006]:
+BigTable uses a brilliant **three-level B+Tree-like location hierarchy** rooted in **Chubby** (Module 17)[^bigtable-2006]:
 
 ```
 [ Level 0: Chubby File ]  (Holds location of the single Root Tablet)
@@ -87,12 +87,12 @@ Dynamo achieved its **"always-writable" (`PA / EL`), zero-master** design by com
              Handoff)    +--------------------------- [ Node C ]
 ```
 
-1. **Partitioning via Consistent Hashing with Virtual Nodes (Module 08)**: There is no central Master and no Chubby location table. Nodes and keys map onto a **128-bit MD5 Consistent Hash Ring**, where each physical machine owns multiple **Virtual Nodes (tokens)** based on hardware capacity.
+1. **Partitioning via Consistent Hashing with Virtual Nodes (Module 09)**: There is no central Master and no Chubby location table. Nodes and keys map onto a **128-bit MD5 Consistent Hash Ring**, where each physical machine owns multiple **Virtual Nodes (tokens)** based on hardware capacity.
 2. **Membership and Routing via Gossip (`O(1)` Routing)**: Every node gossips ring membership changes with random peers every second so every node holds a full copy of the token ring in memory. A client can send a `get(key)` or `put(key, context, value)` to any node in the key's **Preference List** (the top $N$ distinct physical nodes walking clockwise around the ring) or through a load balancer; the receiving node acts as the **Coordinator** for that request.
-3. **Replication via Tunable Quorums (`R + W > N`, Module 03)**: Normally, the Coordinator sends writes to the top $N$ healthy nodes in the key's Preference List and waits for $W$ responses (and reads from $R$ nodes, typically $N=3, R=2, W=2$).
-4. **High Write Availability via Sloppy Quorums and Hinted Handoff (Module 03)**: If primary nodes in the Preference List are unreachable during a network partition or node crash, Dynamo **never rejects the write**; it walks further clockwise around the ring, writes the record to healthy surrogate nodes with a local metadata **hint**, and hands the data back when the primary nodes recover.
-5. **Version Branching and Conflict Detection via Vector Clocks (Module 02)**: Because sloppy quorums and concurrent multi-coordinator writes can create divergent versions of a key, Dynamo tags every mutation with a **Vector Clock** `[(CoordinatorNode, Counter), ...]`. If a read returns two causally ordered versions (`V1 < V2`), Dynamo automatically discards `V1`. If a read returns two **concurrent** versions (`V1 || V2`), Dynamo returns **both sibling objects** to the client application, which performs **Client-Side Semantic Reconciliation** (for example, taking the union of two shopping-cart item sets) and writes the merged version back to collapse the vector branches!
-6. **Replica Convergence via Read Repair and Merkle Tree Anti-Entropy (Module 03)**: Hot keys are reconciled automatically during `get()` calls via **Read Repair**; cold key ranges are synchronized in the background by exchanging **Merkle Tree** hashes per token range.
+3. **Replication via Tunable Quorums (`R + W > N`, Module 04)**: Normally, the Coordinator sends writes to the top $N$ healthy nodes in the key's Preference List and waits for $W$ responses (and reads from $R$ nodes, typically $N=3, R=2, W=2$).
+4. **High Write Availability via Sloppy Quorums and Hinted Handoff (Module 04)**: If primary nodes in the Preference List are unreachable during a network partition or node crash, Dynamo **never rejects the write**; it walks further clockwise around the ring, writes the record to healthy surrogate nodes with a local metadata **hint**, and hands the data back when the primary nodes recover.
+5. **Version Branching and Conflict Detection via Vector Clocks (Module 03)**: Because sloppy quorums and concurrent multi-coordinator writes can create divergent versions of a key, Dynamo tags every mutation with a **Vector Clock** `[(CoordinatorNode, Counter), ...]`. If a read returns two causally ordered versions (`V1 < V2`), Dynamo automatically discards `V1`. If a read returns two **concurrent** versions (`V1 || V2`), Dynamo returns **both sibling objects** to the client application, which performs **Client-Side Semantic Reconciliation** (for example, taking the union of two shopping-cart item sets) and writes the merged version back to collapse the vector branches!
+6. **Replica Convergence via Read Repair and Merkle Tree Anti-Entropy (Module 04)**: Hot keys are reconciled automatically during `get()` calls via **Read Repair**; cold key ranges are synchronized in the background by exchanging **Merkle Tree** hashes per token range.
 
 ---
 
@@ -103,7 +103,7 @@ They observed that **Dynamo's masterless ring and tunable quorums** gave unbeata
 
 ### How Cassandra Combines the Two Architectures
 
-1. **Masterless Ring + Partitioner**: Like Dynamo, Cassandra is 100% peer-to-peer: every node is identical, nodes exchange cluster state via a **Gossip Protocol** with a **$\varphi$ Accrual Failure Detector** (Module 04), and any node can act as the **Coordinator** for any client query.
+1. **Masterless Ring + Partitioner**: Like Dynamo, Cassandra is 100% peer-to-peer: every node is identical, nodes exchange cluster state via a **Gossip Protocol** with a **$\varphi$ Accrual Failure Detector** (Module 05), and any node can act as the **Coordinator** for any client query.
 2. **Compound Primary Key (`PartitionKey + ClusteringKey`)**: This is the single most important data-modeling concept in Cassandra[^cassandra-2010]:
    ```sql
    CREATE TABLE DeviceTelemetry (
@@ -153,7 +153,7 @@ In **Atlas**, the Device Telemetry and Audit History database uses **Apache Cass
 **Dynamo** achieves `AP` "always-writable" availability with zero masters by combining a **Consistent Hash Ring with Virtual Nodes**, **Gossip membership**, **Sloppy Quorums + Hinted Handoff**, **Vector Clocks** with semantic conflict resolution, **Read Repair**, and **Merkle Trees**.
 **Cassandra** fuses **Dynamo's masterless ring and tunable quorums** with **BigTable's LSM-Tree storage engine and wide-column model**, splitting the primary key into a hashed **`PartitionKey`** (for ring placement) and a sorted **`ClusteringKey`** (for fast intra-partition range scans).
 
-To test your understanding before moving to Module 17, consider this changed case: suppose an engineer creates a Cassandra table with `PRIMARY KEY (device_id, recorded_at)` (where `device_id` alone is the Partition Key and `recorded_at` is the Clustering Key) and then runs a global monitoring query: `SELECT * FROM DeviceTelemetry WHERE recorded_at >= '2026-11-21T14:00:00Z' ALLOW FILTERING;`.
+To test your understanding before moving to Module 19, consider this changed case: suppose an engineer creates a Cassandra table with `PRIMARY KEY (device_id, recorded_at)` (where `device_id` alone is the Partition Key and `recorded_at` is the Clustering Key) and then runs a global monitoring query: `SELECT * FROM DeviceTelemetry WHERE recorded_at >= '2026-11-21T14:00:00Z' ALLOW FILTERING;`.
 Why does that query work efficiently on **BigTable** if the BigTable row key starts with `recorded_at` (creating a write hotspot on the last tablet unless salted!), yet in **Cassandra** `WHERE recorded_at >= ...` without specifying `device_id` forces the Coordinator to scatter-gather scan **every single node and partition in the entire cluster**?
 How would you redesign the Cassandra Partition Key (using a time bucket plus a small shard-salt number `0..15`) to support global time-window queries without hotspotting a single node or scanning the whole cluster?
 If that Partition Key vs Clustering Key distinction is not automatic, review **Section 3** before continuing.

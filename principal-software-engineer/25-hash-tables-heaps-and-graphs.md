@@ -1,11 +1,11 @@
-# 20: Hash Tables, Ring Buffers, Heaps, Sorting, and Graphs
+# 25: Hash Tables, Ring Buffers, Heaps, Sorting, and Graphs
 
-If trees (Module 19) are the masters of ordered ranges and hierarchies, **Hash Tables**, **Ring Buffers**, **Heaps**, and **Graphs** are the masters of constant-time lookup, bounded queuing, priority scheduling, and arbitrary network relationships.
-Every day in production, your C# services rely on `Dictionary<TKey, TValue>`, `FrozenDictionary<TKey, TValue>`, `ConcurrentDictionary<TKey, TValue>`, `Queue<T>`, `Channel<T>`, `PriorityQueue<TElement, TPriority>`, `Span<T>.Sort()`, and dependency graphs.
-Yet under adversarial or high-scale workloads, naive assumptions about these structures break down: a poorly seeded hash table degrades from $O(1)$ to $O(N)$ per insert during a hash-flooding denial-of-service attack; using a `struct` key without `IEquatable<T>` silently boxes on every lookup; sorting a 5 TB dataset in memory crashes with `OutOfMemoryException` unless you switch to external $K$-way merge sort; and a subtle circular dependency in a deployment manifest hangs the orchestrator forever unless caught by a three-color cycle detector or Kahn's topological sort.
-This module examines the internal memory layouts, invariants, .NET runtime implementations, and scale trade-offs of **Hash Tables**, **Circular Ring Buffers**, **Heaps**, **Sorting**, and **Graphs**.
+If trees (Module 24) are the masters of ordered ranges and hierarchies, **Hash Tables**, **Ring Buffers**, **Heaps**, and **Graphs** are the masters of constant-time lookup, bounded queuing, priority scheduling, and arbitrary network relationships.
+Every day in production, backend services across Go, Rust, Java, C++, and C# rely on hash maps, concurrent maps, bounded ring-buffer channels, $d$-ary priority queues, hybrid in-memory sorts, and dependency graphs.
+Yet under adversarial or high-scale workloads, naive assumptions about these structures break down: an unseeded hash table degrades from $O(1)$ to $O(N)$ per insert during a hash-flooding denial-of-service attack; boxing or substring allocations on hot-path map lookups trigger garbage-collection pauses; sorting a 5 TB dataset in memory crashes with out-of-memory errors unless you switch to external $K$-way merge sort; and a subtle circular dependency in a deployment manifest hangs the orchestrator forever unless caught by a three-color cycle detector or Kahn's topological sort.
+This module examines the internal memory layouts, invariants, concrete runtime implementations (using `.NET` alongside `Rust`/`C++`/`Java` as production case studies), and scale trade-offs of **Hash Tables**, **Circular Ring Buffers**, **Heaps**, **Production Sorting**, and **Graphs**.
 
-> **Prerequisite:** [Module 18: Capacity Planning and Asymptotic Analysis](./18-capacity-planning-and-asymptotic-analysis.md) and [Module 19: Trees, Tries, and Spatial Indexing](./19-trees-tries-and-spatial-indexing.md).
+> **Prerequisite:** [Module 02: Capacity Planning and Asymptotic Analysis](./02-capacity-planning-and-asymptotic-analysis.md) and [Module 24: Trees, Tries, and Spatial Indexing](./24-trees-tries-and-spatial-indexing.md).
 
 ---
 
@@ -56,12 +56,12 @@ Production runtimes defend against hash flooding in two ways:
 1. **Per-Process Randomized Hash Seeds / Keyed `SipHash`**: Runtimes initialize string hashing with a cryptographic random 128-bit secret key per process startup (or use **SipHash-2-4**) so an external attacker cannot precompute colliding keys offline.
 2. **Collision Threshold Treeification / Re-seeding**: If any single bucket chain in .NET `Dictionary` or Java `HashMap` exceeds a collision threshold (e.g., 100 collisions in .NET or 8 in Java), the runtime dynamically switches to a randomized cryptographic hash or converts the bucket chain into a balanced $O(\log N)$ Red-Black Tree!
 
-### 4. High-Performance .NET Dictionary Mechanics and the Prefix-Sum Subarray Invariant
+### 4. Runtime Case Study: Zero-Allocation Hash Map Mechanics and Prefix-Sum Subarrays
 
-When writing high-throughput C# services, keep four .NET-specific dictionary mechanics in mind:
+Production runtimes expose subtle performance cliffs on hot-path hash tables (shown here in `.NET`, with direct analogues in Rust `Equivalent<K>`, C++ heterogeneous `transparent` lookup, and Java `ConcurrentHashMap`):
 1. **Always Implement `IEquatable<T>` (or Use `readonly record struct`) for Custom Value-Type Keys**: If you define a custom `struct MetricKey` and use it as the key in `Dictionary<MetricKey, long>` without implementing `IEquatable<MetricKey>`, `EqualityComparer<T>.Default` falls back to `ValueType.Equals(object)` and `ValueType.GetHashCode()`, **boxing the struct onto the GC heap on every single lookup and reflection-scanning its fields**! Using `public readonly record struct MetricKey(...)` synthesizes strongly typed, zero-allocation `Equals(MetricKey)` and `GetHashCode()` automatically.
 2. **Zero-Allocation Span Lookups (`GetAlternateLookup<ReadOnlySpan<char>>()` in .NET 9+)**: Historically, looking up a slice of an HTTP header or UTF-16 buffer in a `Dictionary<string, TValue>` forced you to call `.Substring(...)`, allocating a temporary `string` on the heap just to check if the key existed. In .NET 9+, creating the dictionary with `StringComparer.Ordinal` lets you call `var spanLookup = dict.GetAlternateLookup<ReadOnlySpan<char>>()` and probe `spanLookup.TryGetValue(headerLine.AsSpan(start, len), out var val)` with **zero heap allocations**.
-3. **`FrozenDictionary<TKey, TValue>` and `FrozenSet<T>` (.NET 8+) for Read-Heavy Snapshots**: When a lookup catalog is built once at startup or during periodic Stamp Snapshot hydration (Module 22) and read millions of times per second without mutation, convert it via `.ToFrozenDictionary()`. `FrozenDictionary` invests extra CPU time at creation to analyze the exact static key distribution (selecting specialized length buckets, ASCII case-insensitive fast paths, or perfect-hash tables) to deliver **30% to 50% faster lookups** than `Dictionary<TKey, TValue>`.
+3. **`FrozenDictionary<TKey, TValue>` and `FrozenSet<T>` (.NET 8+) for Read-Heavy Snapshots**: When a lookup catalog is built once at startup or during periodic Stamp Snapshot hydration (Module 20) and read millions of times per second without mutation, convert it via `.ToFrozenDictionary()`. `FrozenDictionary` invests extra CPU time at creation to analyze the exact static key distribution (selecting specialized length buckets, ASCII case-insensitive fast paths, or perfect-hash tables) to deliver **30% to 50% faster lookups** than `Dictionary<TKey, TValue>`.
 4. **`ConcurrentDictionary<TKey, TValue>` Lock-Free Reads vs `GetOrAdd` Factory Execution**: `ConcurrentDictionary` uses volatile reads on buckets so **`TryGetValue` is 100% lock-free**, while writes acquire fine-grained **striped bucket locks**. However, remember a critical .NET gotcha: in `concurrentDict.GetOrAdd(key, k => ExpensiveFactory(k))`, **`ExpensiveFactory` executes *outside* the bucket lock**! If 10 threads miss `key` simultaneously, all 10 threads will run `ExpensiveFactory` concurrently and 9 of the results will be discarded. When the factory has side effects or high cost, use `ConcurrentDictionary<TKey, Lazy<TValue>>` (with `LazyThreadSafetyMode.ExecutionAndPublication`).
 
 Algorithmically, $O(1)$ hash-table lookups also power the **Prefix-Sum + HashMap Subarray Invariant (`O(N)` time)**:
@@ -153,70 +153,28 @@ For any node at 0-based index i:
 
 ---
 
-## 3. Sorting algorithms, partition schemes, and External $K$-Way Merge Sort
+## 3. Production sorting algorithms, IntroSort, and External $K$-Way Merge Sort
 
-Every Principal engineer should know not just the asymptotic bounds of `SelectionSort`, `InsertionSort`, `BubbleSort`, `MergeSort`, and `QuickSort`, but **their loop invariants, why `InsertionSort` and `QuickSort` combine inside `.NET Array.Sort`, how Hoare's and Lomuto's partition schemes differ, and how to sort multi-terabyte files that do not fit in RAM**[^skiena-adm][^sedgewick-alg]:
+At the Principal level, sorting is about **cache locality, stability, worst-case tail protection, and external disk streaming**: knowing why production standard libraries combine `QuickSort`, `HeapSort`, and `InsertionSort` into **IntroSort**, when `MergeSort` / `TimSort` is required for stability, and how to sort multi-terabyte files that exceed RAM[^skiena-adm][^sedgewick-alg]:
 
-| Algorithm | Time: Best / Avg / Worst | Extra Space | Stable? | When to use it in production |
+| Algorithm | Time: Best / Avg / Worst | Extra Space | Stable? | Production role |
 | --- | --- | --- | --- | --- |
-| **Selection Sort** | $O(N^2)$ / $O(N^2)$ / $O(N^2)$ | $O(1)$ | No | Almost never for general sorting, though it performs **at most $N - 1$ swaps ($O(N)$ writes)** when memory writes are orders of magnitude costlier than reads. |
-| **Bubble Sort** | $O(N)$ / $O(N^2)$ / $O(N^2)$ | $O(1)$ | Yes | Pedagogical baseline; with an early-exit `swapped` flag it verifies an already-sorted array in one $O(N)$ pass, but is strictly dominated by Insertion Sort. |
-| **Insertion Sort** | $O(N)$ / $O(N^2)$ / $O(N^2)$ | $O(1)$ | Yes | **Tiny arrays ($N \le 16\text{--}32$)** and **nearly sorted streams** (used as the base-case leaf finisher inside `.NET Array.Sort` and `TimSort`!). |
-| **QuickSort / IntroSort** | $O(N \log N)$ / $O(N \log N)$ / $O(N^2)^*$ | $O(\log N)$ stack | No | **Fastest general-purpose in-memory sort** for value types due to L1 cache locality. (*.NET `Array.Sort` uses **IntroSort**: starts with QuickSort, switches to **HeapSort** if recursion depth exceeds $2 \log_2 N$ to guarantee $O(N \log N)$ worst-case, and finishes small partitions with **Insertion Sort**!) |
-| **MergeSort** | $O(N \log N)$ across all cases | $O(N)$ buffer | **Yes** | When **stability** (preserving relative order of equal keys) is required (e.g., `Enumerable.OrderBy` / TimSort) or when merging linked lists / external sequential streams. |
-| **Counting / Radix Sort** | $O(N \cdot (k / d))$ linear | $O(N + 2^d)$ | Yes | Fixed-width integers (`uint64`, IP addresses, timestamps) when $N$ is large and beating the $\Omega(N \log N)$ comparison bound matters. |
+| **Insertion Sort** | $O(N)$ / $O(N^2)$ / $O(N^2)$ | $O(1)$ | Yes | **Small partitions ($N \le 16\text{--}32$)** and **nearly sorted streams**; used as the leaf finisher inside **IntroSort** and **TimSort** because sequential shifts beat recursion overhead in L1 cache. |
+| **QuickSort / IntroSort** | $O(N \log N)$ / $O(N \log N)$ / $O(N \log N)^*$ | $O(\log N)$ stack | No | **Fastest general-purpose in-memory sort** for contiguous arrays (`C++ std::sort`, `Rust sort_unstable`, `.NET Span<T>.Sort()`). *Starts with QuickSort, switches to **HeapSort** if recursion depth exceeds $2 \log_2 N$ to prevent $O(N^2)$ worst-case spikes, and finishes tiny slices with **Insertion Sort**.* |
+| **MergeSort / TimSort** | $O(N \log N)$ across all cases | $O(N)$ buffer | **Yes** | When **stability** (preserving relative order of equal keys) is required (`Python/Java/Rust sort`, `.NET Enumerable.OrderBy`) or when merging external sequential streams. |
+| **Counting / Radix Sort** | $O(N \cdot (k / d))$ linear | $O(N + 2^d)$ | Yes | Fixed-width keys (`uint64`, IP addresses, timestamps) when $N$ is large and beating the $\Omega(N \log N)$ comparison bound matters. |
 
-### 1. Selection Sort, Bubble Sort, Insertion Sort, Merge Sort, and QuickSort in C#
+### 1. Insertion Sort, Merge Sort, and QuickSort Invariants
 
-Let us compare the loop invariants and C# implementations of the five classic in-memory sorting algorithms (`SelectionSort`, `BubbleSort`, `InsertionSort`, `MergeSort`, and `QuickSort`):
+Let us compare the loop invariants and implementations of the three core comparison building blocks (`InsertionSort`, `MergeSort`, and `QuickSort`):
 
-- **Selection Sort ($O(N^2)$ comparisons, at most $N - 1$ swaps)**: In pass `i`, scan the unsorted suffix `a[i..N-1]` to find the index `min` of the smallest element, then swap `a[i]` and `a[min]` once. While always $O(N^2)$ in comparisons, it performs the minimum possible number of array writes ($O(N)$ swaps).
-- **Bubble Sort ($O(N^2)$ worst/average, $O(N)$ on already-sorted input)**: Repeatedly sweeps adjacent pairs, bubbling the smallest remaining element to index `i`. Adding a boolean `swapped` flag lets Bubble Sort terminate in a single $O(N)$ pass if the input is already sorted.
-- **Insertion Sort ($O(N)$ best-case, $O(N + I)$ inversions)**: Maintains a sorted prefix `a[0..i-1]`, takes `v = a[i]`, and shifts larger elements one slot right (`a[j] = a[j - 1]`) until `v` drops into place. Because it has tiny constant overhead and zero allocations, `.NET`'s `Array.Sort` and `Span<T>.Sort()` (which implement **IntroSort**) automatically switch to Insertion Sort for all small sub-partitions ($N \le 16$).
-- **Merge Sort ($\Theta(N \log N)$ worst-case, Stable)**: Splits the array in half recursively and merges the two sorted halves using a single pre-allocated auxiliary `temp[]` array (`temp[i] <= temp[j]` preserves stability—the exact guarantee needed by LINQ's `Enumerable.OrderBy`).
+- **Insertion Sort ($O(N)$ best-case, $O(N + I)$ inversions)**: Maintains a sorted prefix `a[0..i-1]`, takes `v = a[i]`, and shifts larger elements one slot right (`a[j] = a[j - 1]`) until `v` drops into place. Because it has tiny constant overhead and zero allocations, `IntroSort` switches to Insertion Sort for all small sub-partitions ($N \le 16$).
+- **Merge Sort ($\Theta(N \log N)$ worst-case, Stable)**: Splits the array in half recursively and merges the two sorted halves using a single pre-allocated auxiliary `temp[]` array (`temp[i] <= temp[j]` preserves stability).
 - **QuickSort ($O(N \log N)$ average, in-place cache-friendly)**: Selects a pivot (using the middle or **Median-of-Three** on `left, mid, right` so already-sorted inputs do not degrade to $O(N^2)$), partitions elements `< pivot` to the left and `> pivot` to the right via **Hoare's two-pointer scheme**, and recurses on both sides.
 
 ```csharp
 public static class CoreSorts
 {
-    public static void SelectionSort(Span<int> a)
-    {
-        for (int i = 0; i < a.Length - 1; i++)
-        {
-            int min = i;
-            for (int j = i + 1; j < a.Length; j++)
-            {
-                if (a[j] < a[min])
-                {
-                    min = j;
-                }
-            }
-
-            (a[i], a[min]) = (a[min], a[i]);
-        }
-    }
-
-    public static void BubbleSort(Span<int> a)
-    {
-        for (int i = 0; i < a.Length - 1; i++)
-        {
-            bool swapped = false;
-            for (int j = a.Length - 1; j > i; j--)
-            {
-                if (a[j] < a[j - 1])
-                {
-                    (a[j - 1], a[j]) = (a[j], a[j - 1]);
-                    swapped = true;
-                }
-            }
-
-            if (!swapped)
-            {
-                break;
-            }
-        }
-    }
-
     public static void InsertionSort(Span<int> a)
     {
         for (int i = 1; i < a.Length; i++)
@@ -303,7 +261,7 @@ public static class CoreSorts
 
 ### 2. External $K$-Way Merge Sort (Sorting 10 TB with 4 GB of RAM)
 
-Suppose you need to sort a **10 TB log file** on disk using a worker with only **4 GB of RAM** (or compact 10 SSTables in an LSM-Tree, Module 06).
+Suppose you need to sort a **10 TB log file** on disk using a worker with only **4 GB of RAM** (or compact 10 SSTables in an LSM-Tree, Module 07).
 You use **External $K$-Way Merge Sort**:
 1. **Run Generation Phase**: Read `4 GB` chunks of the 10 TB file into RAM one at a time, sort each 4 GB chunk in memory using `IntroSort`, and flush it out to disk as a sorted temporary file (**a Sorted Run**), producing $K = \frac{10\text{ TB}}{4\text{ GB}} = 2{,}500$ sorted run files on disk.
 2. **$K$-Way Heap Merge Phase**: Open a buffered sequential file stream reader (say `1 MB` buffer each, using `2.5 GB` of RAM total) on the head of all $K = 2{,}500$ sorted run files, and insert the first record from each stream into a **Min-Heap of size $K = 2{,}500$**:
@@ -367,10 +325,10 @@ In **Atlas**, these data structures power three critical control-plane engines:
 
 **Hash Tables** achieve $O(1)$ average lookup via **Separate Chaining** (contiguous `buckets[] + entries[]` with FastMod in .NET `Dictionary`, `FrozenDictionary` for static catalogs, and `GetAlternateLookup<ReadOnlySpan<char>>()` for zero-allocation span probes) or **Open Addressing** (Linear Probing with **Tombstones** and **Robin Hood** PSL balancing), protected against $O(N^2)$ hash-flooding DoS attacks by **randomized SipHash seeds**.
 **Circular Ring Buffers** (`.NET Queue<T>` and `BoundedChannel<T>`) provide $O(1)$ zero-allocation FIFO queues, while **Binary and $d$-ary Heaps** (`.NET PriorityQueue<TElement, TPriority>`) pack a complete tree into a flat array, supporting $O(\log N)$ `SiftUp`/`SiftDown`, $O(N)$ bottom-up **Floyd's `Heapify`**, and $O(N \log K)$ Top-$K$ streaming.
-For sorting, **Selection Sort**, **Bubble Sort**, and **Insertion Sort** illustrate quadratic vs nearly-sorted invariants, **IntroSort** (`QuickSort + HeapSort + InsertionSort` in `Span<T>.Sort()`) dominates in-memory sorting, and **External $K$-Way Merge Sort** sorts multi-terabyte datasets in bounded RAM.
+For sorting, **Insertion Sort** handles small or nearly-sorted slices in L1 cache, **IntroSort** (`QuickSort + HeapSort + InsertionSort`) provides fast $O(N \log N)$ general in-memory sorting, **Merge Sort** preserves stability, and **External $K$-Way Merge Sort** sorts multi-terabyte datasets in bounded RAM.
 On **Graphs**, **BFS** finds unweighted shortest paths, **3-color DFS** and **Kahn's In-Degree Queue** detect directed cycles and compute **Topological Sorts**, **Dijkstra / A\*** find non-negative weighted shortest paths, and **Union-Find** tracks dynamic connectivity in $O(\alpha(N))$ time.
 
-To test your understanding before moving to Module 21, analyze this changed case: suppose an engineer writes a directed cycle detector using standard DFS with a **single boolean `bool[] visited` array** (marking `visited[u] = true` when entering `u`, and returning `hasCycle = true` whenever an outgoing edge from `u` points to any neighbor `v` where `visited[v] == true`).
+To test your understanding before moving to Module 26, analyze this changed case: suppose an engineer writes a directed cycle detector using standard DFS with a **single boolean `bool[] visited` array** (marking `visited[u] = true` when entering `u`, and returning `hasCycle = true` whenever an outgoing edge from `u` points to any neighbor `v` where `visited[v] == true`).
 Construct a 3-node Directed Acyclic Graph (`DAG`) where that algorithm **falsely reports a cycle**, and explain why distinguishing **`Visiting (On Current Recursion Stack)`** from **`Visited (Already Completed Backtracking)`** is mandatory for directed graphs.
 If you cannot sketch that 3-node diamond/triangle DAG (`A -> B`, `A -> C`, `B -> C`) in ten seconds, review **Section 4** before continuing.
 

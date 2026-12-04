@@ -1,170 +1,224 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace PrincipalEngineerDrills;
 
 [TestClass]
 public sealed class Chapter04
 {
     [TestMethod]
-    public void Paxos_phase_one_discovers_already_chosen_value_and_prevents_overwriting_it()
+    public void Strict_quorum_reads_latest_version_and_triggers_read_repair_on_stale_replicas()
     {
-        PaxosAcceptor[] acceptors = [new PaxosAcceptor(), new PaxosAcceptor(), new PaxosAcceptor()];
+        QuorumReplicaCluster cluster = new QuorumReplicaCluster(replicaCount: 3);
 
-        bool chosenFirst = PaxosProposer.Propose(acceptors, quorumIndices: [0, 1], ballot: 10, clientValue: "Rollout-v1");
-        bool chosenSecond = PaxosProposer.Propose(acceptors, quorumIndices: [1, 2], ballot: 20, clientValue: "Conflicting-v2");
+        bool writeOk = cluster.WriteStrictQuorum("k1", new VersionedValue(Version: 2, Value: "v2"), writeQuorum: 2, healthyMask: [true, true, false]);
+        VersionedValue? readResult = cluster.ReadWithRepair("k1", readQuorum: 2, healthyMask: [false, true, true]);
 
-        Assert.IsTrue(chosenFirst);
-        Assert.IsTrue(chosenSecond);
-        Assert.AreEqual("Rollout-v1", acceptors[2].AcceptedValue);
+        Assert.IsTrue(writeOk);
+        Assert.IsNotNull(readResult);
+        Assert.AreEqual(2, readResult.Value.Version);
+        Assert.AreEqual("v2", readResult.Value.Value);
+        Assert.AreEqual(2, cluster.GetReplicaRaw("k1", replicaIndex: 2)?.Version);
     }
 
     [TestMethod]
-    public void Monotonic_fencing_token_at_storage_layer_rejects_delayed_zombie_leader_writes()
+    public void Sloppy_quorum_stores_hint_on_surrogate_and_replays_during_hinted_handoff()
     {
-        LeaseLockService lockService = new LeaseLockService(leaseDurationMs: 1_000);
-        FencedStorageServer storage = new FencedStorageServer();
+        QuorumReplicaCluster cluster = new QuorumReplicaCluster(replicaCount: 3);
 
-        LeaseGrant leader1Lease = lockService.Acquire("shard-1", nowMs: 0);
-        Assert.IsTrue(leader1Lease.IsGranted);
+        bool sloppyOk = cluster.WriteSloppyQuorum("k1", new VersionedValue(Version: 5, Value: "v5"), writeQuorum: 2, primaryHealthy: [true, false, false]);
+        Assert.IsTrue(sloppyOk);
+        Assert.IsNull(cluster.GetReplicaRaw("k1", replicaIndex: 1));
 
-        // Leader 1 pauses for 1,500ms (GC pause); Leader 2 acquires lease at t = 1,200ms
-        LeaseGrant leader2Lease = lockService.Acquire("shard-1", nowMs: 1_200);
-        Assert.IsTrue(leader2Lease.IsGranted);
-        Assert.IsGreaterThan(leader1Lease.FencingToken, leader2Lease.FencingToken);
+        cluster.ReplayHints();
+        Assert.AreEqual("v5", cluster.GetReplicaRaw("k1", replicaIndex: 1)?.Value);
+    }
 
-        bool leader2Write = storage.TryWrite("shard-1", "CleanStateFromLeader2", leader2Lease.FencingToken);
-        bool zombieLeader1Write = storage.TryWrite("shard-1", "CorruptStateFromZombieLeader1", leader1Lease.FencingToken);
+    [TestMethod]
+    public void Merkle_tree_isolates_divergent_key_bucket_in_logarithmic_comparisons()
+    {
+        string[] replicaA = ["a:1", "b:1", "c:1", "d:1", "e:1", "f:1", "g:1", "h:1"];
+        string[] replicaB = ["a:1", "b:1", "c:1", "d:1", "e:1", "f:999", "g:1", "h:1"];
 
-        Assert.IsTrue(leader2Write);
-        Assert.IsFalse(zombieLeader1Write);
-        Assert.AreEqual("CleanStateFromLeader2", storage.Read("shard-1"));
+        MerkleNode treeA = MerkleTree.Build(replicaA);
+        MerkleNode treeB = MerkleTree.Build(replicaB);
+
+        List<int> differingLeaves = new List<int>();
+        MerkleTree.FindDifferingBuckets(treeA, treeB, differingLeaves);
+
+        Assert.HasCount(1, differingLeaves);
+        Assert.AreEqual(5, differingLeaves[0]);
     }
 }
 
-file sealed class PaxosAcceptor
+file readonly record struct VersionedValue(long Version, string Value);
+
+file sealed class QuorumReplicaCluster
 {
-    public long MaxPromisedBallot { get; private set; } = -1;
+    private readonly Dictionary<string, VersionedValue>[] _replicas;
+    private readonly List<(int TargetReplica, string Key, VersionedValue Value)> _hints = new List<(int, string, VersionedValue)>();
 
-    public long AcceptedBallot { get; private set; } = -1;
-
-    public string? AcceptedValue { get; private set; }
-
-    public (bool Promised, long AcceptedBallot, string? AcceptedValue) Prepare(long ballot)
+    public QuorumReplicaCluster(int replicaCount)
     {
-        if (ballot > MaxPromisedBallot)
+        _replicas = new Dictionary<string, VersionedValue>[replicaCount];
+        for (int i = 0; i < replicaCount; i++)
         {
-            MaxPromisedBallot = ballot;
-            return (true, AcceptedBallot, AcceptedValue);
+            _replicas[i] = new Dictionary<string, VersionedValue>(StringComparer.Ordinal);
         }
-
-        return (false, AcceptedBallot, AcceptedValue);
     }
 
-    public bool Accept(long ballot, string value)
+    public VersionedValue? GetReplicaRaw(string key, int replicaIndex)
     {
-        if (ballot >= MaxPromisedBallot)
+        if (_replicas[replicaIndex].TryGetValue(key, out VersionedValue val))
         {
-            MaxPromisedBallot = ballot;
-            AcceptedBallot = ballot;
-            AcceptedValue = value;
-            return true;
+            return val;
         }
 
-        return false;
+        return null;
     }
-}
 
-file static class PaxosProposer
-{
-    public static bool Propose(PaxosAcceptor[] cluster, ReadOnlySpan<int> quorumIndices, long ballot, string clientValue)
+    public bool WriteStrictQuorum(string key, VersionedValue val, int writeQuorum, ReadOnlySpan<bool> healthyMask)
     {
-        int majority = (cluster.Length / 2) + 1;
-        int promises = 0;
-        long highestAcceptedBallot = -1;
-        string valueToPropose = clientValue;
-
-        foreach (int idx in quorumIndices)
+        int acks = 0;
+        for (int i = 0; i < _replicas.Length; i++)
         {
-            (bool promised, long accBallot, string? accVal) = cluster[idx].Prepare(ballot);
-            if (promised)
+            if (healthyMask[i])
             {
-                promises++;
-                if (accVal is not null && accBallot > highestAcceptedBallot)
+                _replicas[i][key] = val;
+                acks++;
+            }
+        }
+
+        return acks >= writeQuorum;
+    }
+
+    public bool WriteSloppyQuorum(string key, VersionedValue val, int writeQuorum, ReadOnlySpan<bool> primaryHealthy)
+    {
+        int acks = 0;
+        for (int i = 0; i < _replicas.Length; i++)
+        {
+            if (primaryHealthy[i])
+            {
+                _replicas[i][key] = val;
+                acks++;
+            }
+            else if (acks < writeQuorum)
+            {
+                _hints.Add((i, key, val));
+                acks++;
+            }
+        }
+
+        return acks >= writeQuorum;
+    }
+
+    public void ReplayHints()
+    {
+        foreach ((int targetReplica, string key, VersionedValue val) in _hints)
+        {
+            _replicas[targetReplica][key] = val;
+        }
+
+        _hints.Clear();
+    }
+
+    public VersionedValue? ReadWithRepair(string key, int readQuorum, ReadOnlySpan<bool> healthyMask)
+    {
+        List<(int ReplicaIndex, VersionedValue? Val)> responses = new List<(int, VersionedValue?)>();
+        for (int i = 0; i < _replicas.Length && responses.Count < readQuorum; i++)
+        {
+            if (healthyMask[i])
+            {
+                VersionedValue? v = GetReplicaRaw(key, i);
+                responses.Add((i, v));
+            }
+        }
+
+        if (responses.Count < readQuorum)
+        {
+            return null;
+        }
+
+        VersionedValue? latest = null;
+        foreach ((int _, VersionedValue? candidate) in responses)
+        {
+            if (candidate.HasValue && (!latest.HasValue || candidate.Value.Version > latest.Value.Version))
+            {
+                latest = candidate.Value;
+            }
+        }
+
+        if (latest.HasValue)
+        {
+            foreach ((int replicaIdx, VersionedValue? candidate) in responses)
+            {
+                if (!candidate.HasValue || candidate.Value.Version < latest.Value.Version)
                 {
-                    highestAcceptedBallot = accBallot;
-                    valueToPropose = accVal;
+                    _replicas[replicaIdx][key] = latest.Value;
                 }
             }
         }
 
-        if (promises < majority)
-        {
-            return false;
-        }
-
-        int acceptedCount = 0;
-        foreach (int idx in quorumIndices)
-        {
-            if (cluster[idx].Accept(ballot, valueToPropose))
-            {
-                acceptedCount++;
-            }
-        }
-
-        return acceptedCount >= majority;
+        return latest;
     }
 }
 
-file readonly record struct LeaseGrant(bool IsGranted, long FencingToken, long ExpiresAtMs);
+file sealed record MerkleNode(string HashHex, int? LeafBucketIndex, MerkleNode? Left, MerkleNode? Right);
 
-file sealed class LeaseLockService
+file static class MerkleTree
 {
-    private readonly long _leaseDurationMs;
-    private readonly Dictionary<string, long> _leaseExpiryByResource = new Dictionary<string, long>(StringComparer.Ordinal);
-    private long _monotonicToken;
-
-    public LeaseLockService(long leaseDurationMs)
+    public static MerkleNode Build(ReadOnlySpan<string> bucketPayloads)
     {
-        _leaseDurationMs = leaseDurationMs;
-    }
-
-    public LeaseGrant Acquire(string resourceId, long nowMs)
-    {
-        if (_leaseExpiryByResource.TryGetValue(resourceId, out long expiresAt) && nowMs < expiresAt)
+        List<MerkleNode> currentLevel = new List<MerkleNode>(bucketPayloads.Length);
+        for (int i = 0; i < bucketPayloads.Length; i++)
         {
-            return new LeaseGrant(false, -1, expiresAt);
+            currentLevel.Add(new MerkleNode(ComputeSha256(bucketPayloads[i]), i, null, null));
         }
 
-        _monotonicToken++;
-        long newExpiry = nowMs + _leaseDurationMs;
-        _leaseExpiryByResource[resourceId] = newExpiry;
-        return new LeaseGrant(true, _monotonicToken, newExpiry);
-    }
-}
-
-file sealed class FencedStorageServer
-{
-    private readonly Dictionary<string, (long MaxToken, string Value)> _store = new Dictionary<string, (long, string)>(StringComparer.Ordinal);
-
-    public bool TryWrite(string resourceId, string value, long fencingToken)
-    {
-        if (_store.TryGetValue(resourceId, out (long MaxToken, string Value) existing))
+        while (currentLevel.Count > 1)
         {
-            if (fencingToken < existing.MaxToken)
+            List<MerkleNode> nextLevel = new List<MerkleNode>((currentLevel.Count + 1) / 2);
+            for (int i = 0; i < currentLevel.Count; i += 2)
             {
-                return false;
+                MerkleNode left = currentLevel[i];
+                MerkleNode right = (i + 1 < currentLevel.Count) ? currentLevel[i + 1] : left;
+                string combinedHash = ComputeSha256(left.HashHex + ":" + right.HashHex);
+                nextLevel.Add(new MerkleNode(combinedHash, null, left, right));
             }
+
+            currentLevel = nextLevel;
         }
 
-        _store[resourceId] = (fencingToken, value);
-        return true;
+        return currentLevel[0];
     }
 
-    public string? Read(string resourceId)
+    public static void FindDifferingBuckets(MerkleNode nodeA, MerkleNode nodeB, List<int> differingBuckets)
     {
-        if (_store.TryGetValue(resourceId, out (long _, string Value) existing))
+        if (string.Equals(nodeA.HashHex, nodeB.HashHex, StringComparison.Ordinal))
         {
-            return existing.Value;
+            return;
         }
 
-        return null;
+        if (nodeA.LeafBucketIndex.HasValue)
+        {
+            differingBuckets.Add(nodeA.LeafBucketIndex.Value);
+            return;
+        }
+
+        if (nodeA.Left is not null && nodeB.Left is not null)
+        {
+            FindDifferingBuckets(nodeA.Left, nodeB.Left, differingBuckets);
+        }
+
+        if (nodeA.Right is not null && nodeB.Right is not null)
+        {
+            FindDifferingBuckets(nodeA.Right, nodeB.Right, differingBuckets);
+        }
+    }
+
+    private static string ComputeSha256(string input)
+    {
+        byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes);
     }
 }

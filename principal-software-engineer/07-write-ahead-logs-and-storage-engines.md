@@ -1,4 +1,4 @@
-# 06: Write-Ahead Logs and Storage Engines
+# 07: Write-Ahead Logs and Storage Engines
 
 In Part I we treated storage nodes as abstract boxes that persist variables like `acceptedValue` or `commitIndex` to disk.
 Now we open the box.
@@ -7,7 +7,7 @@ Every durable storage system starts with the same primitive: the **Write-Ahead L
 Around that log, modern storage engines split into two major architectural families: page-oriented **B+Trees** (which update data in place on disk) and log-structured **LSM-Trees** (which treat disk storage as a sequence of immutable, append-only sorted files).
 This module covers WAL durability, log segmentation and compaction, checksumming against silent corruption, the B+Tree versus LSM-Tree engineering trade-off, and how replicated logs use the **High-Water Mark** to govern reader visibility.
 
-> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md) (specifically the crash-recovery node model) and [Module 04: Consensus, Leases, and Split-Brain](./04-consensus-leases-and-split-brain.md).
+> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md) (specifically the crash-recovery node model) and [Module 05: Consensus, Leases, and Split-Brain](./05-consensus-leases-and-split-brain.md).
 
 ---
 
@@ -72,7 +72,7 @@ Segmented WAL on Disk:
 
 - **Log Segmentation**: Instead of one giant file, the engine splits the log into fixed-size **segments** (for example, rolling to a new file whenever the active segment reaches `1 GB` or every `4 hours`)[^joshi-pds]. Only the latest segment is open for appending (`RW`); all older segments are sealed as immutable read-only files.
 - **Checkpoints (Low-Water Mark truncation)**: Once dirty in-memory state up to `LSN 100,000` has been safely flushed to the main on-disk B+Tree or SSTable files, the engine records `checkpointLSN = 100,000` (the **Low-Water Mark**). Any sealed WAL segment whose maximum LSN is strictly below `100,000` (`segment-00001.log` and `segment-00002.log`) is no longer needed for crash recovery and can be deleted cleanly without fragmenting the active log file.
-- **Log Compaction (Key-Based Retention)**: In log-centric storage and streaming systems like Apache Kafka (Module 17), the log *is* the primary store rather than a temporary crash-recovery buffer. Instead of deleting old segments blindly by age, a background **compaction thread** scans sealed segments and discards superseded records for the same key, writing out a compacted segment that retains **only the most recent value for each unique key**[^ddia-ch3].
+- **Log Compaction (Key-Based Retention)**: In log-centric storage and streaming systems like Apache Kafka (Module 19), the log *is* the primary store rather than a temporary crash-recovery buffer. Instead of deleting old segments blindly by age, a background **compaction thread** scans sealed segments and discards superseded records for the same key, writing out a compacted segment that retains **only the most recent value for each unique key**[^ddia-ch3].
 
 ---
 
@@ -153,8 +153,8 @@ Trace how writes, deletes, reads, and compaction work in an LSM-Tree:
 1. **Writes**: Every write is appended sequentially to the on-disk **WAL** and inserted into a sorted in-memory tree called the **MemTable** (typically implemented as a concurrent **Skip List** or Red-Black Tree). There is zero random disk I/O on the write path!
 2. **Deletes (Tombstones)**: Because on-disk files are immutable, deleting a key does not erase bytes on disk; it appends a special marker record called a **Tombstone** (`Key="X", Deleted=true, Timestamp=T`) to the WAL and MemTable.
 3. **Flushing to SSTables**: When the MemTable reaches its size threshold (say `64 MB`), it is frozen as an immutable MemTable while a fresh MemTable immediately takes over new writes. A background thread writes the frozen MemTable sequentially to disk as an immutable **SSTable (Sorted String Table)** file containing sorted data blocks and an index block at the tail.
-4. **Reads and Sparse Indexing**: Because a key's latest version might live in the MemTable, in a recently flushed `L0` SSTable, or in an older `L1..Lk` SSTable, a point lookup must check the MemTable first and then check SSTables from newest to oldest. To prevent checking every SSTable on disk from causing a dozen disk reads, engines keep two small structures in RAM per SSTable: a **Sparse Index** (storing only one key offset per 4 KB or 64 KB compressed data block, since the file is already sorted) and a **Bloom Filter** (Module 09), which proves in nanoseconds when an SSTable definitely does *not* contain the queried key.
-5. **Compaction (Size-Tiered vs Leveled)**: Over time, SSTable files accumulate and hold obsolete versions and tombstones. A background **Compaction** thread runs a multi-way merge sort (identical to external merge sort in Module 20) over existing SSTables, keeping only the newest version of each key, discarding tombstones once they are older than all older levels, and writing out clean new SSTables. **Size-Tiered Compaction** (Cassandra default for write-heavy workloads) merges similarly sized SSTables into larger ones (minimizing write amplification at the cost of temporary 50% disk-space overhead); **Leveled Compaction** (RocksDB / LevelDB default) partitions levels `L1, L2, ...` into non-overlapping fixed-size SSTable ranges where each level is $10\times$ larger than the level above it (minimizing space amplification and bounding point-read latency at the cost of higher compaction I/O).
+4. **Reads and Sparse Indexing**: Because a key's latest version might live in the MemTable, in a recently flushed `L0` SSTable, or in an older `L1..Lk` SSTable, a point lookup must check the MemTable first and then check SSTables from newest to oldest. To prevent checking every SSTable on disk from causing a dozen disk reads, engines keep two small structures in RAM per SSTable: a **Sparse Index** (storing only one key offset per 4 KB or 64 KB compressed data block, since the file is already sorted) and a **Bloom Filter** (Module 10), which proves in nanoseconds when an SSTable definitely does *not* contain the queried key.
+5. **Compaction (Size-Tiered vs Leveled)**: Over time, SSTable files accumulate and hold obsolete versions and tombstones. A background **Compaction** thread runs a multi-way merge sort (identical to external merge sort in Module 25) over existing SSTables, keeping only the newest version of each key, discarding tombstones once they are older than all older levels, and writing out clean new SSTables. **Size-Tiered Compaction** (Cassandra default for write-heavy workloads) merges similarly sized SSTables into larger ones (minimizing write amplification at the cost of temporary 50% disk-space overhead); **Leveled Compaction** (RocksDB / LevelDB default) partitions levels `L1, L2, ...` into non-overlapping fixed-size SSTable ranges where each level is $10\times$ larger than the level above it (minimizing space amplification and bounding point-read latency at the cost of higher compaction I/O).
 
 ### The Three Amplification Trade-Offs (RUM Conjecture)
 
@@ -194,14 +194,14 @@ Pivoting from row layout to column layout yields four compounding mechanical adv
    - **Dictionary Encoding** maps repeated low-cardinality strings (`TenantId`, `Region`) to compact integer IDs.
    - **Run-Length Encoding (`RLE`) & Bit-Packing** collapses long sorted runs of identical values (`[0, 0, ..., 0]` 50,000 times) into a single `(Value = 0, Count = 50000)` pair.
    - **Delta Encoding** stores monotonic timestamps or sequences as small frame-of-reference differences (`+5, +7`) rather than full 64-bit integers.
-3. **Predicate Pushdown (`Min/Max` Statistics + Bloom Filters)**: The file **Footer** (written at the tail of the file once all Row Groups are closed) stores `[MinValue, MaxValue]` bounds and optional **Bloom Filters** (Module 09) per Column Chunk. A reader inspects the Footer first via a tail range read and skips entire 256 MB Row Groups whenever a query filter falls outside `[MinValue, MaxValue]` (for sorted columns like timestamps) or misses the column chunk's Bloom Filter (for unsorted high-cardinality IDs like `DeviceId`).
+3. **Predicate Pushdown (`Min/Max` Statistics + Bloom Filters)**: The file **Footer** (written at the tail of the file once all Row Groups are closed) stores `[MinValue, MaxValue]` bounds and optional **Bloom Filters** (Module 10) per Column Chunk. A reader inspects the Footer first via a tail range read and skips entire 256 MB Row Groups whenever a query filter falls outside `[MinValue, MaxValue]` (for sorted columns like timestamps) or misses the column chunk's Bloom Filter (for unsorted high-cardinality IDs like `DeviceId`).
 4. **SIMD Vectorized Execution**: Decoded column pages form contiguous primitive arrays (`long[4096]`) that CPU SIMD instructions (`AVX-2 / AVX-512`) evaluate in batches with zero per-row virtual dispatch.
 
 ---
 
 ## 5. High-Water Mark: commit index vs log end offset in replicated logs
 
-When we combine a local Write-Ahead Log with leader-follower replication (Module 03) or consensus (Module 04), a subtle visibility hazard appears at the tail of the log[^joshi-pds]:
+When we combine a local Write-Ahead Log with leader-follower replication (Module 04) or consensus (Module 05), a subtle visibility hazard appears at the tail of the log[^joshi-pds]:
 
 ```
 Leader WAL:     [ Idx 1 (Committed) ] [ Idx 2 (Committed) ] [ Idx 3 (Committed) ] [ Idx 4 (Uncommitted) ]
@@ -241,7 +241,7 @@ A storage engine's first job is **durability and integrity**: every mutation is 
 To keep the WAL bounded, the engine rolls closed files into immutable **Log Segments** and deletes segments older than the storage checkpoint **Low-Water Mark** (or compacts keys in place), while using the **High-Water Mark** to ensure readers never see unreplicated tail entries above the quorum commit index.
 Above the WAL, **B+Trees** optimize for predictable point and range read latency by updating fixed-size disk pages in place (managed via ARIES undo/redo recovery), **LSM-Trees** optimize for massive write throughput by buffering sorted writes in an in-memory **MemTable** and flushing immutable **SSTables** merged via background **Compaction**, and **Column-Oriented layouts (`Apache Parquet`)** optimize for analytical (`OLAP`) scans via projection pushdown, Dictionary/RLE/Delta encoding, and Row-Group `Min/Max` + Bloom filter predicate pushdown.
 
-To test your understanding before moving to Module 07, consider this changed case: suppose an engineer notices that deleting 10 million expired rows from an LSM-Tree table (such as Cassandra or RocksDB) actually caused disk usage to *increase* immediately after the `DELETE` job finished, and caused subsequent range scans over that table to become $5\times$ slower for the next two hours.
+To test your understanding before moving to Module 08, consider this changed case: suppose an engineer notices that deleting 10 million expired rows from an LSM-Tree table (such as Cassandra or RocksDB) actually caused disk usage to *increase* immediately after the `DELETE` job finished, and caused subsequent range scans over that table to become $5\times$ slower for the next two hours.
 Can you explain from first principles why deleting rows in an LSM-Tree writes **tombstones** into new SSTables rather than freeing disk space immediately, why a range scan must read and filter across all those tombstones until background compaction runs, and when a tombstone is finally safe for compaction to discard?
 If that mechanism is not crystal clear, review **Section 4** before continuing.
 

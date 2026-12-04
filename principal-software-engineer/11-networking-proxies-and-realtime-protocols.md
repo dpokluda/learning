@@ -1,11 +1,11 @@
-# 10: Networking, Proxies, and Real-Time Protocols
+# 11: Networking, Proxies, and Real-Time Protocols
 
 Every request from a user's browser, mobile app, or IoT device enters your cloud architecture through a chain of network protocols, cryptographic handshakes, proxies, and load balancers.
 When a system only needs low-rate request-response CRUD, a developer can treat that network path as an invisible pipe.
 At Principal scale (where 500 million devices maintain long-lived connections, TLS handshakes can saturate CPU cores during a reconnect storm, and choosing the wrong load-balancing layer or streaming protocol can multiply your server fleet by $10\times$), you must understand every hop from the TCP socket to the application handler.
 This module walks through the mechanics of HTTPS and TLS 1.2/1.3 handshakes, contrasts forward and reverse proxies, compares L4 transport and L7 application load balancers and their routing algorithms, and evaluates the five protocols for real-time client-server communication: HTTP Short Polling, HTTP Long-Polling, Server-Sent Events (SSE), WebSockets, and HTTP/2 gRPC streams.
 
-> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md) (specifically transforming arbitrary links into fair-loss links via TLS) and [Module 08: Data Partitioning and Hashing Schemes](./08-data-partitioning-and-hashing-schemes.md).
+> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md) (specifically transforming arbitrary links into fair-loss links via TLS) and [Module 09: Data Partitioning and Hashing Schemes](./09-data-partitioning-and-hashing-schemes.md).
 
 ---
 
@@ -92,7 +92,7 @@ Once the load balancer has filtered its pool down to healthy servers, how does i
 - **Least Connections / Weighted Least Connections**: Routes each new request to the server currently holding the fewest active in-flight requests/connections. Essential for **long-lived connections** (WebSockets, Long-Polling) or requests with high variance in processing time.
 - **Least Response Time**: Combines active connection count with an exponentially weighted moving average (EWMA) of recent response latency, automatically steering traffic away from a node suffering a degraded disk or noisy neighbor before health checks even fail.
 - **Power of Two Random Choices (`P2C`)**: In a distributed fleet of 100 L7 proxies (like Envoy), how does a proxy do "Least Connections" without every proxy constantly broadcasting its queue depth to all 99 peers? `P2C` picks **two backends uniformly at random** and sends the request to whichever of those two has the shorter local active queue! Mitzenmacher proved that picking the better of just *two* random choices reduces the maximum queue length across $N$ servers from $O(\frac{\ln N}{\ln \ln N})$ down to $O(\ln \ln N)$; nearly matching global omniscient load balancing with zero coordination overhead[^mitzenmacher-p2c-2001].
-- **IP Hash / Consistent Hash**: Hashes the client IP, session ID, or `TenantId` header onto a Consistent Hash Ring or Rendezvous (HRW) set (Module 08) so requests for the same tenant or stateful session consistently land on the same backend server (maximizing local L1 cache hit rates).
+- **IP Hash / Consistent Hash**: Hashes the client IP, session ID, or `TenantId` header onto a Consistent Hash Ring or Rendezvous (HRW) set (Module 09) so requests for the same tenant or stateful session consistently land on the same backend server (maximizing local L1 cache hit rates).
 
 ---
 
@@ -125,7 +125,7 @@ Let us compare the engineering trade-offs of each protocol:
 ## 5. Networking, load balancing, and real-time protocols in Atlas
 
 Look at how **Atlas** combines these networking patterns across its 500-million-device fleet:
-1. **Tiered L4 + L7 Load Balancing with DSR for Firmware Payloads**: Incoming device connections hit an **Anycast BGP Layer 4 load balancer** first, which spreads TCP/TLS connections across a fleet of **Layer 7 Envoy Reverse Proxies**. The L7 proxies terminate mTLS (using TLS 1.3 and session tickets) and inspect the device's tenant and region claims. For small JSON control messages, L7 routes to the regional microservice fleet using **Power of Two Random Choices (`P2C`)**. For downloading 200 MB firmware binaries, Atlas offloads the download entirely to a geo-distributed **CDN + Blob Storage** using the **Valet Key Pattern** (Module 14) so multi-gigabit binary streams never traverse the control-plane proxies.
+1. **Tiered L4 + L7 Load Balancing with DSR for Firmware Payloads**: Incoming device connections hit an **Anycast BGP Layer 4 load balancer** first, which spreads TCP/TLS connections across a fleet of **Layer 7 Envoy Reverse Proxies**. The L7 proxies terminate mTLS (using TLS 1.3 and session tickets) and inspect the device's tenant and region claims. For small JSON control messages, L7 routes to the regional microservice fleet using **Power of Two Random Choices (`P2C`)**. For downloading 200 MB firmware binaries, Atlas offloads the download entirely to a geo-distributed **CDN + Blob Storage** using the **Valet Key Pattern** (Module 16) so multi-gigabit binary streams never traverse the control-plane proxies.
 2. **Protocol Selection by Device Class**: Battery-constrained cellular sensors that wake up once every 15 minutes use **HTTP Short Polling** over TLS 1.3 (`0-RTT`/`1-RTT` session resumption) to check for pending configuration changes and immediately go back to deep sleep. Always-powered industrial edge gateways establish a persistent **gRPC Bidirectional Stream (or WebSocket)** to the Stateful Edge Gateway tier, allowing Atlas to push emergency rollback commands in under 200 milliseconds while receiving continuous health telemetry over the same socket.
 
 ---
@@ -137,7 +137,7 @@ A request's network journey begins with **TLS**, which uses asymmetric certifica
 **Layer 4 load balancers** route TCP/UDP packets at line rate based on the 5-tuple (supporting Anycast ECMP and Direct Server Return), whereas **Layer 7 load balancers** terminate TLS and route individual HTTP/gRPC requests using algorithms like **Least Connections**, **Power of Two Random Choices (`P2C`)**, or **Consistent/Rendezvous Hashing**.
 For real-time updates, **Short Polling** trades server simplicity for polling overhead, **Long-Polling** holds requests open until an event arrives, **Server-Sent Events (SSE)** streams unidirectional events over standard HTTP with automatic `Last-Event-ID` resume, and **WebSockets** and **HTTP/2 gRPC streams** provide full-duplex persistent channels.
 
-To test your understanding before moving to Module 11, consider this changed case: your team migrates an internal microservice API from HTTP/1.1 REST to **gRPC over HTTP/2**, keeping your existing Kubernetes Service configured with default **Layer 4 TCP kube-proxy load balancing**.
+To test your understanding before moving to Module 12, consider this changed case: your team migrates an internal microservice API from HTTP/1.1 REST to **gRPC over HTTP/2**, keeping your existing Kubernetes Service configured with default **Layer 4 TCP kube-proxy load balancing**.
 During a load test where 4 caller pods talk to 20 backend pods, you observe that 4 of the 20 backend pods are running at 100% CPU while the other 16 backend pods sit at 0% CPU!
 Can you explain why **HTTP/2 connection multiplexing** (sending all concurrent RPCs from one caller pod over a single long-lived TCP connection) breaks **Layer 4 TCP-level load balancing**, and why fixing it requires either an **L7 HTTP/2-aware proxy** or client-side gRPC subchannel load balancing?
 If that interaction is not immediately clear, revisit **Section 3** and **Section 4**.

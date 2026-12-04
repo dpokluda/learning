@@ -1,10 +1,10 @@
-# 12: Rate Limiting, Throttling, and Resiliency
+# 14: Rate Limiting, Throttling, and Resiliency
 
 In a multi-tenant distributed system, your biggest availability threat is rarely a hardware failure; it is **load**: a runaway retry loop in a customer's script, a sudden regional reconnect storm after a cellular carrier blip, or one degraded downstream dependency that slows down from 5 ms to 5 seconds and ties up every worker thread in your service.
 Without explicit admission control and fault isolation, a localized spike in one tenant or one dependency spreads upstream through connection pools and retry queues until the entire platform collapses into a **metastable failure state** (a state where the system remains 100% wedged even *after* external traffic returns to normal, because all capacity is consumed by retrying timed-out work)[^aws-builders-load][^azure-resiliency].
 This module distinguishes rate limiting, throttling, and load shedding, walks through the five canonical rate-limiting algorithms and their distributed Redis implementations, and synthesizes the cloud resiliency patterns that keep systems alive under stress: **Exponential Backoff with Jitter**, **Circuit Breakers**, **Bulkhead Isolation**, **Timeout Propagation**, and **Health Endpoint Monitoring**.
 
-> **Prerequisite:** [Module 02: Time, Clocks, and Ordering of Events](./02-time-clocks-and-ordering-of-events.md) (specifically monotonic vs wall clocks) and [Module 11: Caching Architectures and Failure Modes](./01-distributed-systems-models-and-failure-modes.md).
+> **Prerequisite:** [Module 03: Time, Clocks, and Ordering of Events](./03-time-clocks-and-ordering-of-events.md) (specifically monotonic vs wall clocks) and [Module 13: Caching Architectures and Failure Modes](./13-caching-architectures-and-failure-modes.md).
 
 ---
 
@@ -195,7 +195,7 @@ Resilient cloud systems control load and isolate faults at every boundary.
 Among rate-limiting algorithms, **Token Bucket** allows controlled bursts of size $B$ at sustained rate $r$ in $O(1)$ memory; **Leaky Bucket queues** smooth traffic into a flat outflow rate; **Fixed Window Counters** suffer from a $2\times$ boundary burst flaw; **Sliding Window Logs** achieve 100% accuracy at $O(\text{Limit})$ memory cost; and **Sliding Window Counters** achieve `>99.9%` accuracy in just two integers per key.
 On the resiliency side, outbound calls must combine **Exponential Backoff with Full Jitter**, **Retry Budgets (`<= 10%`)**, **Circuit Breakers (`Closed / Open / Half-Open`)**, **Bulkhead Isolation (and Shuffle Sharding)**, and **Deadline Propagation** to prevent localized hiccups from cascading into metastable retry storms.
 
-To test your understanding before moving to Module 13, work through this changed case: suppose a service runs a **Sliding Window Counter** rate limiter with a limit of `100 requests per 60-second window`.
+To test your understanding before moving to Module 15, work through this changed case: suppose a service runs a **Sliding Window Counter** rate limiter with a limit of `100 requests per 60-second window`.
 During the `12:00:00..12:01:00` window, a tenant made `80` requests.
 During the `12:01:00..12:02:00` window, the tenant has already made `40` requests by `12:01:15` (15 seconds into the 60-second window), and a `41st` request arrives at `12:01:15`.
 Calculate the exact weighted `estimatedCount` at `12:01:15`, state whether the `41st` request is allowed or rejected (`429`), and compute the earliest second in the `12:01..12:02` window at which that `41st` request *will* be allowed if no further requests succeed in between.

@@ -1,4 +1,4 @@
-# 02: Time, Clocks, and Ordering of Events
+# 03: Time, Clocks, and Ordering of Events
 
 On a single machine, if Thread A writes a record to memory and then signals Thread B, both threads share the same hardware memory bus and the same CPU time-stamp counter.
 If you want to know which of two events happened first, you can read the local clock.
@@ -129,7 +129,7 @@ $$
 (a \rightarrow b) \iff \bigl(V(a) < V(b)\bigr) \qquad \text{and} \qquad (a \parallel b) \iff \bigl(V(a) \parallel V(b)\bigr)
 $$
 
-This property is why Amazon Dynamo (Module 16) uses vector clocks (and why Riak evolved them into dotted version vectors): when a client reads a shopping cart or device configuration from multiple replicas and receives version `[NodeA: 2, NodeB: 1]` from one replica and `[NodeA: 2, NodeB: 2]` from another, the client immediately knows the second version causally supersedes the first and can silently discard `[2, 1]`.
+This property is why Amazon Dynamo (Module 18) uses vector clocks (and why Riak evolved them into dotted version vectors): when a client reads a shopping cart or device configuration from multiple replicas and receives version `[NodeA: 2, NodeB: 1]` from one replica and `[NodeA: 2, NodeB: 2]` from another, the client immediately knows the second version causally supersedes the first and can silently discard `[2, 1]`.
 Conversely, if the client receives `[NodeA: 3, NodeB: 1]` and `[NodeA: 2, NodeB: 2]`, neither vector dominates the other; two writers modified the object concurrently without seeing each other's changes, and the system must preserve both **sibling versions** for semantic reconciliation rather than silently dropping data with a wall-clock Last-Write-Wins (LWW) rule[^dynamo-2007].
 
 ---
@@ -186,7 +186,7 @@ To reason about order, we define the **happens-before** partial order ($a \right
 **Lamport clocks** map that partial order into a scalar counter (and a total order when paired with Node IDs) such that $a \rightarrow b \implies L(a) < L(b)$, while **Vector clocks** track an array of counters per replica so that $V(a) < V(b) \iff a \rightarrow b$, allowing exact detection of concurrent writes.
 When wall-clock proximity is also required, **Hybrid Logical Clocks** combine physical time with a logical tie-breaker, and **TrueTime** bounds physical uncertainty $\varepsilon$ and waits out $2\varepsilon$ at commit time.
 
-Before moving to Module 03, test yourself on this changed case: suppose a 3-replica store (`R1, R2, R3`) stores an item with Vector Clock `[2, 0, 1]`.
+Before moving to Module 04, test yourself on this changed case: suppose a 3-replica store (`R1, R2, R3`) stores an item with Vector Clock `[2, 0, 1]`.
 Client A reads `[2, 0, 1]` and writes back an update coordinated by `R2`, producing `[2, 1, 1]`.
 Simultaneously, Client B (who had earlier read an older version `[1, 0, 1]`) writes an update coordinated by `R3`, producing `[1, 0, 2]`.
 When a subsequent reader fetches both `[2, 1, 1]` and `[1, 0, 2]`, does one version causally overwrite the other, or are they concurrent siblings, and why?

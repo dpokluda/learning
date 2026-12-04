@@ -1,4 +1,4 @@
-# 03: Replication, Quorums, and Anti-Entropy
+# 04: Replication, Quorums, and Anti-Entropy
 
 Why do we replicate data across multiple machines?
 First, to keep data geographically close to users so read latency stays low.
@@ -7,7 +7,7 @@ Third, to scale out read throughput across multiple copies when a single machine
 Yet the moment you store more than one copy of a mutable record, you create a fundamental tension: **how do you keep those replicas in agreement when writes arrive concurrently and network links drop packets?**
 This module examines the three canonical replication topologies (leader-follower, multi-leader, and leaderless), derives the strict quorum intersection rule (`R + W > N`) and the subtle edge cases where it still fails linearizability, and shows how leaderless stores stay available and converge using sloppy quorums, hinted handoff, read repair, and Merkle tree anti-entropy.
 
-> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md) and [Module 02: Time, Clocks, and Ordering of Events](./02-time-clocks-and-ordering-of-events.md).
+> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md) and [Module 03: Time, Clocks, and Ordering of Events](./03-time-clocks-and-ordering-of-events.md).
 
 ---
 
@@ -179,7 +179,7 @@ When availability during a partition matters more than immediate read-your-write
 To verify your command of these mechanics, work through this changed case: suppose an Atlas cluster has $N = 5$ replicas per keyrange and is configured with $W = 2$ and $R = 3$ (`2 + 3 = 5`, which is *not* strictly greater than `5`).
 Can you construct a concrete placement of a write (`v = 2`) across two nodes and a subsequent read across three nodes where the reader returns `v = 1` even when all five nodes are healthy and no sloppy quorum is used?
 And if you raise $W$ to `3` (`3 + 3 = 6 > 5`), how many simultaneous node failures can the system tolerate for **writes** versus **reads**?
-If you hesitate on either answer, review **Section 2** and **Section 3** before moving to Module 04.
+If you hesitate on either answer, review **Section 2** and **Section 3** before moving to Module 05.
 
 ---
 

@@ -4,160 +4,159 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter23
 {
     [TestMethod]
-    public void Tenant_batch_coalescer_eliminates_per_blob_fanout_flush_amplification()
+    public void Mcp_tool_schema_gatekeeper_rejects_mutating_calls_from_readonly_agents_and_catches_hallucinated_args()
     {
-        TenantBatchCoalescer coalescer = new TenantBatchCoalescer(flushThresholdBytes: 1_000, maxAgeMs: 60_000);
+        McpToolSchemaGatekeeper queryTool = new McpToolSchemaGatekeeper(
+            toolName: "query_stamp_telemetry",
+            isMutatingTool: false,
+            specs: [new McpToolParameterSpec("lookbackMinutes", Required: true, MinIntValue: 1, MaxIntValue: 120)]);
 
-        // Simulate 10 mixed blobs, each containing 50 small tenants (100 bytes per tenant per blob).
-        // Naive flushing would perform 10 * 50 = 500 small flushes!
-        // Coalescing until 1,000 bytes performs only 50 flushes total (a 10x reduction in I/O calls).
-        for (int blobIdx = 0; blobIdx < 10; blobIdx++)
-        {
-            for (int t = 0; t < 50; t++)
-            {
-                coalescer.AppendEvent($"tenant-{t}", payloadBytes: 100, nowMs: blobIdx * 1_000);
-            }
-        }
+        McpToolSchemaGatekeeper deleteTool = new McpToolSchemaGatekeeper(
+            toolName: "delete_stamp_deployment",
+            isMutatingTool: true,
+            specs: [new McpToolParameterSpec("deploymentId", Required: true)]);
 
-        Assert.AreEqual(50, coalescer.CompletedFlushCount);
-        Assert.AreEqual(50_000L, coalescer.TotalBytesFlushed);
+        // 1. Read-only agent blocked from calling mutating tool:
+        (bool mutatingAllowed, string? mutatingErr) = deleteTool.ValidateToolCall(
+            new Dictionary<string, int> { ["deploymentId"] = 10 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(mutatingAllowed);
+        StringAssert.Contains(mutatingErr, "SecurityDenied");
+
+        // 2. Hallucinated parameter rejected:
+        (bool hallucinatedAllowed, string? hallucinatedErr) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 30, ["inventedParam"] = 1 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(hallucinatedAllowed);
+        StringAssert.Contains(hallucinatedErr, "HallucinatedParameter");
+
+        // 3. Out-of-bounds parameter rejected with self-correcting guidance:
+        (bool unboundedAllowed, string? unboundedErr) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 10_000 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(unboundedAllowed);
+        StringAssert.Contains(unboundedErr, "OutOfBounds");
+
+        // 4. Valid bounded call succeeds:
+        (bool validAllowed, _) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 60 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsTrue(validAllowed);
     }
 
     [TestMethod]
-    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
+    public void Reciprocal_rank_fusion_ranks_consensus_document_above_single_retriever_outlier()
     {
-        DeficitRoundRobinScheduler<string> scheduler = new DeficitRoundRobinScheduler<string>();
-        scheduler.RegisterTenant("mega-tenant", weightQuantum: 100);
-        scheduler.RegisterTenant("small-hospital", weightQuantum: 100);
+        // Doc-B is #1 in lexical BM25, but #5 in semantic search (1/61 + 1/65 = 0.03178).
+        // Doc-C is #5 in lexical BM25, and #1 in semantic search (1/65 + 1/61 = 0.03178).
+        // Doc-A is #2 in BOTH lexical BM25 and semantic search (2/62 = 0.03226) -> Consensus winner!
+        string[] lexicalRanking = ["doc-B", "doc-A", "doc-D", "doc-E", "doc-C"];
+        string[] semanticRanking = ["doc-C", "doc-A", "doc-D", "doc-E", "doc-B"];
 
-        for (int i = 0; i < 50; i++)
-        {
-            scheduler.Enqueue("mega-tenant", $"mega-job-{i}", workCost: 100);
-        }
+        IReadOnlyList<(string DocId, double RrfScore)> fused = HybridRrfRetriever.FuseRankedLists(
+            lexicalRanking,
+            semanticRanking,
+            k: 60);
 
-        scheduler.Enqueue("small-hospital", "urgent-patch", workCost: 100);
-
-        Assert.IsTrue(scheduler.TryDequeueNext(out string? firstTenant, out _));
-        Assert.AreEqual("mega-tenant", firstTenant);
-
-        // On the very next quantum, small-hospital is served immediately instead of waiting behind 49 mega-tenant jobs!
-        Assert.IsTrue(scheduler.TryDequeueNext(out string? secondTenant, out string? secondPayload));
-        Assert.AreEqual("small-hospital", secondTenant);
-        Assert.AreEqual("urgent-patch", secondPayload);
+        Assert.AreEqual("doc-A", fused[0].DocId);
+        Assert.AreEqual(2.0 / 62.0, fused[0].RrfScore, 0.00001);
     }
 }
 
-file sealed class TenantBatchCoalescer
+file sealed record McpToolParameterSpec(
+    string Name,
+    bool Required,
+    int? MinIntValue = null,
+    int? MaxIntValue = null);
+
+file sealed class McpToolSchemaGatekeeper
 {
-    private readonly int _flushThresholdBytes;
-    private readonly long _maxAgeMs;
-    private readonly Dictionary<string, (int Bytes, long FirstSeenMs)> _buffers =
-        new Dictionary<string, (int, long)>(StringComparer.Ordinal);
+    private readonly string _toolName;
+    private readonly bool _isMutatingTool;
+    private readonly Dictionary<string, McpToolParameterSpec> _paramSpecs =
+        new Dictionary<string, McpToolParameterSpec>(StringComparer.Ordinal);
 
-    public int CompletedFlushCount { get; private set; }
-
-    public long TotalBytesFlushed { get; private set; }
-
-    public TenantBatchCoalescer(int flushThresholdBytes, long maxAgeMs)
+    public McpToolSchemaGatekeeper(string toolName, bool isMutatingTool, IEnumerable<McpToolParameterSpec> specs)
     {
-        _flushThresholdBytes = flushThresholdBytes;
-        _maxAgeMs = maxAgeMs;
+        _toolName = toolName;
+        _isMutatingTool = isMutatingTool;
+        foreach (McpToolParameterSpec spec in specs)
+        {
+            _paramSpecs[spec.Name] = spec;
+        }
     }
 
-    public void AppendEvent(string tenantId, int payloadBytes, long nowMs)
+    public (bool IsValid, string? ErrorMessage) ValidateToolCall(
+        IReadOnlyDictionary<string, int> intArgs,
+        bool callerIsReadOnlyAgent)
     {
-        if (!_buffers.TryGetValue(tenantId, out (int Bytes, long FirstSeenMs) current))
+        if (callerIsReadOnlyAgent && _isMutatingTool)
         {
-            current = (0, nowMs);
+            return (false, $"SecurityDenied: Tool '{_toolName}' is a mutating tool and cannot be invoked by a read-only agent.");
         }
 
-        int updatedBytes = current.Bytes + payloadBytes;
-        if (updatedBytes >= _flushThresholdBytes || (nowMs - current.FirstSeenMs) >= _maxAgeMs)
+        foreach (string argName in intArgs.Keys)
         {
-            CompletedFlushCount++;
-            TotalBytesFlushed += updatedBytes;
-            _buffers.Remove(tenantId);
+            if (!_paramSpecs.ContainsKey(argName))
+            {
+                return (false, $"HallucinatedParameter: Unknown argument '{argName}' for tool '{_toolName}'.");
+            }
         }
-        else
+
+        foreach (McpToolParameterSpec spec in _paramSpecs.Values)
         {
-            _buffers[tenantId] = (updatedBytes, current.FirstSeenMs);
+            if (!intArgs.TryGetValue(spec.Name, out int val))
+            {
+                if (spec.Required)
+                {
+                    return (false, $"MissingRequiredParameter: '{spec.Name}' is required for tool '{_toolName}'.");
+                }
+
+                continue;
+            }
+
+            if (spec.MinIntValue.HasValue && val < spec.MinIntValue.Value)
+            {
+                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be >= {spec.MinIntValue.Value}.");
+            }
+
+            if (spec.MaxIntValue.HasValue && val > spec.MaxIntValue.Value)
+            {
+                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be <= {spec.MaxIntValue.Value}.");
+            }
         }
+
+        return (true, null);
     }
 }
 
-file sealed class DeficitRoundRobinScheduler<TPayload>
+file static class HybridRrfRetriever
 {
-    private sealed class TenantQueue
+    public static IReadOnlyList<(string DocId, double RrfScore)> FuseRankedLists(
+        IReadOnlyList<string> lexicalRankedDocIds,
+        IReadOnlyList<string> semanticRankedDocIds,
+        int k = 60)
     {
-        public string TenantId { get; }
-        public int Quantum { get; }
-        public int Deficit { get; set; }
-        public Queue<(TPayload Item, int Cost)> Items { get; } = new Queue<(TPayload, int)>();
+        Dictionary<string, double> scores = new Dictionary<string, double>(StringComparer.Ordinal);
 
-        public TenantQueue(string tenantId, int quantum)
+        for (int i = 0; i < lexicalRankedDocIds.Count; i++)
         {
-            TenantId = tenantId;
-            Quantum = quantum;
-        }
-    }
-
-    private readonly Dictionary<string, TenantQueue> _queues = new Dictionary<string, TenantQueue>(StringComparer.Ordinal);
-    private readonly Queue<TenantQueue> _activeList = new Queue<TenantQueue>();
-
-    public void RegisterTenant(string tenantId, int weightQuantum)
-    {
-        _queues[tenantId] = new TenantQueue(tenantId, weightQuantum);
-    }
-
-    public void Enqueue(string tenantId, TPayload item, int workCost)
-    {
-        TenantQueue q = _queues[tenantId];
-        bool wasEmpty = q.Items.Count == 0;
-        q.Items.Enqueue((item, workCost));
-        if (wasEmpty)
-        {
-            _activeList.Enqueue(q);
-        }
-    }
-
-    public bool TryDequeueNext(out string? tenantId, out TPayload? item)
-    {
-        int activeCount = _activeList.Count;
-        for (int i = 0; i < activeCount; i++)
-        {
-            TenantQueue current = _activeList.Dequeue();
-            current.Deficit += current.Quantum;
-
-            if (current.Items.TryPeek(out (TPayload Item, int Cost) head) && head.Cost <= current.Deficit)
-            {
-                current.Items.Dequeue();
-                current.Deficit -= head.Cost;
-                if (current.Items.Count > 0)
-                {
-                    _activeList.Enqueue(current);
-                }
-                else
-                {
-                    current.Deficit = 0;
-                }
-
-                tenantId = current.TenantId;
-                item = head.Item;
-                return true;
-            }
-
-            if (current.Items.Count > 0)
-            {
-                _activeList.Enqueue(current);
-            }
-            else
-            {
-                current.Deficit = 0;
-            }
+            string docId = lexicalRankedDocIds[i];
+            int rank = i + 1;
+            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
         }
 
-        tenantId = null;
-        item = default;
-        return false;
+        for (int i = 0; i < semanticRankedDocIds.Count; i++)
+        {
+            string docId = semanticRankedDocIds[i];
+            int rank = i + 1;
+            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
+        }
+
+        return scores
+            .Select(static kvp => (DocId: kvp.Key, RrfScore: kvp.Value))
+            .OrderByDescending(static item => item.RrfScore)
+            .ThenBy(static item => item.DocId, StringComparer.Ordinal)
+            .ToList();
     }
 }

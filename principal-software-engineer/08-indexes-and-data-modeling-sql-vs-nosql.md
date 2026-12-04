@@ -1,4 +1,4 @@
-# 07: Indexes and Data Modeling: SQL vs NoSQL
+# 08: Indexes and Data Modeling: SQL vs NoSQL
 
 A storage engine can only find data efficiently along the physical sort order of its primary key.
 If you store 100 million device records keyed by `DeviceId` and a dashboard queries `WHERE FirmwareVersion = '4.2.1' AND Region = 'eu-central'`, a database without an appropriate index has no choice but to read all 100 million records from disk (a full table or full partition scan).
@@ -6,7 +6,7 @@ Yet every index you add to accelerate reads imposes an immediate tax on writes, 
 At the same time, choosing between a relational database (**SQL**) and the four families of non-relational stores (**Key-Value, Document, Wide-Column, and Graph NoSQL**), and organizing how your object-oriented service layer maps domain state to those tables, determines whether your system remains maintainable five years after launch.
 This module explains how primary/clustered, secondary, composite, and covering indexes work physically on disk, how cloud architectures implement **Index Tables** and **Materialized Views** across partitioned stores, when to choose SQL versus NoSQL, and how Martin Fowler's enterprise data-source and object-relational patterns structure the persistence boundary.
 
-> **Prerequisite:** [Module 05: Consistency and Transaction Isolation Models](./05-consistency-and-transaction-isolation-models.md) and [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md).
+> **Prerequisite:** [Module 06: Consistency and Transaction Isolation Models](./06-consistency-and-transaction-isolation-models.md) and [Module 07: Write-Ahead Logs and Storage Engines](./07-write-ahead-logs-and-storage-engines.md).
 
 ---
 
@@ -133,7 +133,7 @@ A **Clustered Index** orders the physical table rows themselves (allowing at mos
 In distributed NoSQL stores, cross-partition secondary lookups and aggregations are implemented via explicit **Index Tables** and **Materialized Views**.
 In application code, simple CRUD services can use **Table Data Gateways** or **Active Record**, while complex domains isolate pure business rules using **Data Mappers**, **Unit of Work**, and **Identity Maps**, avoiding implicit **Lazy Load** `N + 1` traps.
 
-To test your understanding before moving to Module 08, analyze this changed case: a PostgreSQL/SQL Server table `Orders` has 50 million rows and a composite non-clustered index on `(CustomerId, CreatedAtUtc, Status)`.
+To test your understanding before moving to Module 09, analyze this changed case: a PostgreSQL/SQL Server table `Orders` has 50 million rows and a composite non-clustered index on `(CustomerId, CreatedAtUtc, Status)`.
 A hot API endpoint executes:
 ```sql
 SELECT OrderId, TotalAmount

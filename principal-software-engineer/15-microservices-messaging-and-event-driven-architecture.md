@@ -1,4 +1,4 @@
-# 13: Microservices, Messaging, and Event-Driven Architecture
+# 15: Microservices, Messaging, and Event-Driven Architecture
 
 Why do so many organizations spend two years breaking a monolithic application into thirty microservices, only to discover that they can no longer deploy any single service independently, every customer request now traverses a nine-hop synchronous RPC chain that fails whenever any single service hiccups, and cross-service data inconsistencies require weekly manual database fix-up scripts?
 Because they built a **Distributed Monolith**: they replaced fast, reliable in-process method calls with slow, unreliable synchronous network RPCs while keeping the exact same tight temporal and schema coupling[^rodger-tao].
@@ -6,7 +6,7 @@ Because they built a **Distributed Monolith**: they replaced fast, reliable in-p
 True microservice architecture is not about how small your deployable binaries are; it is about **how your services communicate, how messages are routed, and how state changes propagate asynchronously across independent transactional boundaries**.
 Synthesizing Richard Rodger's *The Tao of Microservices*[^rodger-tao], Gregor Hohpe and Bobby Woolf's *Enterprise Integration Patterns*[^hohpe-eip], Martin Kleppmann's *Designing Data-Intensive Applications*[^ddia-ch11], and the Azure Cloud Messaging Patterns[^azure-messaging], this module covers synchronous versus asynchronous messaging, observe versus consume semantics, pattern-matched message routing and transport independence, cloud queue patterns (Load Leveling, Priority Queue, Sequential Convoy, Claim Check, Async Request-Reply), the **Transactional Outbox**, **Saga Distributed Transactions**, **CQRS**, and **Event Sourcing**.
 
-> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md), [Module 05: Consistency and Transaction Isolation Models](./05-consistency-and-transaction-isolation-models.md), and [Module 12: Rate Limiting, Throttling, and Resiliency](./12-rate-limiting-throttling-and-resiliency.md).
+> **Prerequisite:** [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md), [Module 06: Consistency and Transaction Isolation Models](./06-consistency-and-transaction-isolation-models.md), and [Module 14: Rate Limiting, Throttling, and Resiliency](./14-rate-limiting-throttling-and-resiliency.md).
 
 ---
 
@@ -131,7 +131,7 @@ A resilient microservice architecture avoids the **Distributed Monolith** by def
 On the messaging bus, **Queue-Based Load Leveling** and **Competing Consumers** absorb traffic spikes, **Priority Queues** fast-track critical commands, **Sequential Convoys** guarantee per-entity FIFO ordering without sacrificing cross-entity parallelism, **Claim Checks** keep multi-megabyte blobs off the broker, and **Async Request-Reply (`202 Accepted` + `Location`)** handles long-running operations cleanly.
 Across service boundaries, the **Transactional Outbox** + **Idempotent Consumer Inbox** eliminates the dual-write bug without 2PC, **Sagas** coordinate multi-service workflows using forward recovery or **Compensating Transactions** (via Choreography or Orchestration), **CQRS** separates write validation from read projections, and **Event Sourcing** persists state as an append-only log of domain facts.
 
-To test your understanding before moving to Module 14, analyze this changed case: in a 3-step Order Saga (`1. WalletService: Deduct $100` -> `2. InventoryService: Reserve Item` -> `3. ShippingService: Schedule Delivery`), step 1 succeeds and commits (`Balance` drops from `$150` to `$50`).
+To test your understanding before moving to Module 16, analyze this changed case: in a 3-step Order Saga (`1. WalletService: Deduct $100` -> `2. InventoryService: Reserve Item` -> `3. ShippingService: Schedule Delivery`), step 1 succeeds and commits (`Balance` drops from `$150` to `$50`).
 Before step 3 fails and triggers the compensating transaction `C1 (Refund $100)`, another concurrent transaction `T_other` reads the user's `$50` wallet balance and rejects a `$75` purchase for insufficient funds (or worse, in a refund scenario where step 1 *credited* `$100`, `T_other` withdraws the `$100` before `C1` can claw it back!).
 Why do Sagas lack the `I` (**Isolation**) of ACID (creating **dirty reads / lack of isolation across uncommitted saga steps**), and how does a **Semantic Lock** (setting a `Reserved / PendingSaga` flag or holding funds in an escrow field during step 1 and only finalizing in a pivot/completion step) prevent concurrent transactions from misusing in-flight saga state?
 If that semantic-lock invariant is not clear, review **Section 4** before continuing.

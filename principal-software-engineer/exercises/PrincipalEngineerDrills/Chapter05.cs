@@ -4,163 +4,167 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter05
 {
     [TestMethod]
-    public void Snapshot_isolation_permits_write_skew_when_concurrent_transactions_mutate_disjoint_keys()
+    public void Paxos_phase_one_discovers_already_chosen_value_and_prevents_overwriting_it()
     {
-        MvccDatabase db = new MvccDatabase();
-        db.Seed("doctor:alice", "on-call");
-        db.Seed("doctor:bob", "on-call");
+        PaxosAcceptor[] acceptors = [new PaxosAcceptor(), new PaxosAcceptor(), new PaxosAcceptor()];
 
-        MvccTransaction txAlice = db.BeginTransaction();
-        MvccTransaction txBob = db.BeginTransaction();
+        bool chosenFirst = PaxosProposer.Propose(acceptors, quorumIndices: [0, 1], ballot: 10, clientValue: "Rollout-v1");
+        bool chosenSecond = PaxosProposer.Propose(acceptors, quorumIndices: [1, 2], ballot: 20, clientValue: "Conflicting-v2");
 
-        int aliceCount = (txAlice.Read("doctor:alice") == "on-call" ? 1 : 0) + (txAlice.Read("doctor:bob") == "on-call" ? 1 : 0);
-        int bobCount = (txBob.Read("doctor:alice") == "on-call" ? 1 : 0) + (txBob.Read("doctor:bob") == "on-call" ? 1 : 0);
-        Assert.AreEqual(2, aliceCount);
-        Assert.AreEqual(2, bobCount);
-
-        txAlice.Write("doctor:alice", "off-call");
-        txBob.Write("doctor:bob", "off-call");
-
-        bool aliceCommitted = db.Commit(txAlice, enforceSerializableSsi: false);
-        bool bobCommitted = db.Commit(txBob, enforceSerializableSsi: false);
-
-        Assert.IsTrue(aliceCommitted);
-        Assert.IsTrue(bobCommitted);
+        Assert.IsTrue(chosenFirst);
+        Assert.IsTrue(chosenSecond);
+        Assert.AreEqual("Rollout-v1", acceptors[2].AcceptedValue);
     }
 
     [TestMethod]
-    public void Serializable_snapshot_isolation_aborts_second_committer_on_read_write_antidependency()
+    public void Monotonic_fencing_token_at_storage_layer_rejects_delayed_zombie_leader_writes()
     {
-        MvccDatabase db = new MvccDatabase();
-        db.Seed("doctor:alice", "on-call");
-        db.Seed("doctor:bob", "on-call");
+        LeaseLockService lockService = new LeaseLockService(leaseDurationMs: 1_000);
+        FencedStorageServer storage = new FencedStorageServer();
 
-        MvccTransaction txAlice = db.BeginTransaction();
-        MvccTransaction txBob = db.BeginTransaction();
+        LeaseGrant leader1Lease = lockService.Acquire("shard-1", nowMs: 0);
+        Assert.IsTrue(leader1Lease.IsGranted);
 
-        _ = txAlice.Read("doctor:alice");
-        _ = txAlice.Read("doctor:bob");
-        _ = txBob.Read("doctor:alice");
-        _ = txBob.Read("doctor:bob");
+        // Leader 1 pauses for 1,500ms (GC pause); Leader 2 acquires lease at t = 1,200ms
+        LeaseGrant leader2Lease = lockService.Acquire("shard-1", nowMs: 1_200);
+        Assert.IsTrue(leader2Lease.IsGranted);
+        Assert.IsGreaterThan(leader1Lease.FencingToken, leader2Lease.FencingToken);
 
-        txAlice.Write("doctor:alice", "off-call");
-        txBob.Write("doctor:bob", "off-call");
+        bool leader2Write = storage.TryWrite("shard-1", "CleanStateFromLeader2", leader2Lease.FencingToken);
+        bool zombieLeader1Write = storage.TryWrite("shard-1", "CorruptStateFromZombieLeader1", leader1Lease.FencingToken);
 
-        bool aliceCommitted = db.Commit(txAlice, enforceSerializableSsi: true);
-        bool bobCommitted = db.Commit(txBob, enforceSerializableSsi: true);
-
-        Assert.IsTrue(aliceCommitted);
-        Assert.IsFalse(bobCommitted);
+        Assert.IsTrue(leader2Write);
+        Assert.IsFalse(zombieLeader1Write);
+        Assert.AreEqual("CleanStateFromLeader2", storage.Read("shard-1"));
     }
 }
 
-file sealed class MvccTransaction
+file sealed class PaxosAcceptor
 {
-    public long SnapshotTxId { get; }
+    public long MaxPromisedBallot { get; private set; } = -1;
 
-    public HashSet<string> ReadSet { get; } = new HashSet<string>(StringComparer.Ordinal);
+    public long AcceptedBallot { get; private set; } = -1;
 
-    public Dictionary<string, string> WriteSet { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    public string? AcceptedValue { get; private set; }
 
-    private readonly MvccDatabase _db;
-
-    public MvccTransaction(long snapshotTxId, MvccDatabase db)
+    public (bool Promised, long AcceptedBallot, string? AcceptedValue) Prepare(long ballot)
     {
-        SnapshotTxId = snapshotTxId;
-        _db = db;
-    }
-
-    public string? Read(string key)
-    {
-        ReadSet.Add(key);
-        if (WriteSet.TryGetValue(key, out string? localVal))
+        if (ballot > MaxPromisedBallot)
         {
-            return localVal;
+            MaxPromisedBallot = ballot;
+            return (true, AcceptedBallot, AcceptedValue);
         }
 
-        return _db.ReadAtSnapshot(key, SnapshotTxId);
+        return (false, AcceptedBallot, AcceptedValue);
     }
 
-    public void Write(string key, string value)
+    public bool Accept(long ballot, string value)
     {
-        WriteSet[key] = value;
+        if (ballot >= MaxPromisedBallot)
+        {
+            MaxPromisedBallot = ballot;
+            AcceptedBallot = ballot;
+            AcceptedValue = value;
+            return true;
+        }
+
+        return false;
     }
 }
 
-file sealed class MvccDatabase
+file static class PaxosProposer
 {
-    private readonly Dictionary<string, List<(long CommitTxId, string Value)>> _versions =
-        new Dictionary<string, List<(long, string)>>(StringComparer.Ordinal);
-    private long _latestCommitTxId;
-
-    public void Seed(string key, string value)
+    public static bool Propose(PaxosAcceptor[] cluster, ReadOnlySpan<int> quorumIndices, long ballot, string clientValue)
     {
-        _latestCommitTxId++;
-        _versions[key] = new List<(long, string)> { (_latestCommitTxId, value) };
-    }
+        int majority = (cluster.Length / 2) + 1;
+        int promises = 0;
+        long highestAcceptedBallot = -1;
+        string valueToPropose = clientValue;
 
-    public MvccTransaction BeginTransaction()
-    {
-        return new MvccTransaction(_latestCommitTxId, this);
-    }
-
-    public string? ReadAtSnapshot(string key, long snapshotTxId)
-    {
-        if (!_versions.TryGetValue(key, out List<(long CommitTxId, string Value)>? history))
+        foreach (int idx in quorumIndices)
         {
-            return null;
-        }
-
-        for (int i = history.Count - 1; i >= 0; i--)
-        {
-            if (history[i].CommitTxId <= snapshotTxId)
+            (bool promised, long accBallot, string? accVal) = cluster[idx].Prepare(ballot);
+            if (promised)
             {
-                return history[i].Value;
+                promises++;
+                if (accVal is not null && accBallot > highestAcceptedBallot)
+                {
+                    highestAcceptedBallot = accBallot;
+                    valueToPropose = accVal;
+                }
             }
+        }
+
+        if (promises < majority)
+        {
+            return false;
+        }
+
+        int acceptedCount = 0;
+        foreach (int idx in quorumIndices)
+        {
+            if (cluster[idx].Accept(ballot, valueToPropose))
+            {
+                acceptedCount++;
+            }
+        }
+
+        return acceptedCount >= majority;
+    }
+}
+
+file readonly record struct LeaseGrant(bool IsGranted, long FencingToken, long ExpiresAtMs);
+
+file sealed class LeaseLockService
+{
+    private readonly long _leaseDurationMs;
+    private readonly Dictionary<string, long> _leaseExpiryByResource = new Dictionary<string, long>(StringComparer.Ordinal);
+    private long _monotonicToken;
+
+    public LeaseLockService(long leaseDurationMs)
+    {
+        _leaseDurationMs = leaseDurationMs;
+    }
+
+    public LeaseGrant Acquire(string resourceId, long nowMs)
+    {
+        if (_leaseExpiryByResource.TryGetValue(resourceId, out long expiresAt) && nowMs < expiresAt)
+        {
+            return new LeaseGrant(false, -1, expiresAt);
+        }
+
+        _monotonicToken++;
+        long newExpiry = nowMs + _leaseDurationMs;
+        _leaseExpiryByResource[resourceId] = newExpiry;
+        return new LeaseGrant(true, _monotonicToken, newExpiry);
+    }
+}
+
+file sealed class FencedStorageServer
+{
+    private readonly Dictionary<string, (long MaxToken, string Value)> _store = new Dictionary<string, (long, string)>(StringComparer.Ordinal);
+
+    public bool TryWrite(string resourceId, string value, long fencingToken)
+    {
+        if (_store.TryGetValue(resourceId, out (long MaxToken, string Value) existing))
+        {
+            if (fencingToken < existing.MaxToken)
+            {
+                return false;
+            }
+        }
+
+        _store[resourceId] = (fencingToken, value);
+        return true;
+    }
+
+    public string? Read(string resourceId)
+    {
+        if (_store.TryGetValue(resourceId, out (long _, string Value) existing))
+        {
+            return existing.Value;
         }
 
         return null;
-    }
-
-    public bool Commit(MvccTransaction tx, bool enforceSerializableSsi)
-    {
-        foreach (string writtenKey in tx.WriteSet.Keys)
-        {
-            if (_versions.TryGetValue(writtenKey, out List<(long CommitTxId, string Value)>? history))
-            {
-                if (history[^1].CommitTxId > tx.SnapshotTxId)
-                {
-                    return false;
-                }
-            }
-        }
-
-        if (enforceSerializableSsi)
-        {
-            foreach (string readKey in tx.ReadSet)
-            {
-                if (_versions.TryGetValue(readKey, out List<(long CommitTxId, string Value)>? history))
-                {
-                    if (history[^1].CommitTxId > tx.SnapshotTxId)
-                    {
-                        return false;
-                    }
-                }
-            }
-        }
-
-        _latestCommitTxId++;
-        foreach ((string key, string val) in tx.WriteSet)
-        {
-            if (!_versions.TryGetValue(key, out List<(long CommitTxId, string Value)>? history))
-            {
-                history = new List<(long, string)>();
-                _versions[key] = history;
-            }
-
-            history.Add((_latestCommitTxId, val));
-        }
-
-        return true;
     }
 }

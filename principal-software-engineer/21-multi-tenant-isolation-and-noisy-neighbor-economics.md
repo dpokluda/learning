@@ -1,4 +1,4 @@
-# 23: Multi-Tenant Isolation and Noisy-Neighbor Economics
+# 21: Multi-Tenant Isolation and Noisy-Neighbor Economics
 
 In a single-tenant enterprise system, capacity planning is straightforward: one customer owns the database, the message bus, and the worker nodes, and pays for 100% of the provisioned hardware.
 In a **multi-tenant cloud platform**, tens of thousands of organizations (ranging from a developer testing a free trial with 5 devices to a global enterprise operating 20 million endpoints) share the same logical service.
@@ -9,7 +9,7 @@ Multi-tenancy unlocks massive economies of scale by multiplexing spiky tenant wo
 
 This module examines the **four-tier Multi-Tenancy Isolation Spectrum** (from shared pools to **Customer-Hosted / Bring-Your-Own-Account [`BYOA`] Data Planes**), **cross-boundary identity delegation**, the **physics of Multi-Tenant Fan-Out Amplification** (and how Claim-Check splitting, tenant-tier batch coalescing, and memory pooling eliminate small-file I/O collapse), and **Noisy-Neighbor defense via stratified token buckets and weighted fair queuing**.
 
-> **Prerequisite:** [Module 08: Data Partitioning and Hashing Schemes](./08-data-partitioning-and-hashing-schemes.md), [Module 12: Rate Limiting, Throttling, and Resiliency](./12-rate-limiting-throttling-and-resiliency.md), and [Module 22: Control Plane vs Data Plane and Cell-Based Architectures](./22-control-plane-vs-data-plane-and-cell-architectures.md).
+> **Prerequisite:** [Module 09: Data Partitioning and Hashing Schemes](./09-data-partitioning-and-hashing-schemes.md), [Module 12: Distributed Identity, Authorization, and Cryptography](./12-distributed-identity-authorization-and-cryptography.md), [Module 14: Rate Limiting, Throttling, and Resiliency](./14-rate-limiting-throttling-and-resiliency.md), and [Module 20: Control Plane vs Data Plane and Cell-Based Architectures](./20-control-plane-vs-data-plane-and-cell-architectures.md).
 
 ---
 
@@ -76,7 +76,7 @@ CUSTOMER SUBSCRIPTION (Trust Boundary A)                   SAAS PROVIDER CONTROL
 
 Three mechanisms make cross-boundary orchestration secure and resilient:
 1. **Scoped Delegated Identity (Zero Stored Secrets)**: During onboarding, the customer deploys a declarative template (`ARM / Bicep / Terraform`) that creates a **Managed Resource Group** in their subscription and grants a tightly scoped Role-Based Access Control (`RBAC`) permission on *only* that resource group to the SaaS Control Plane's **Managed Identity (Workload Identity Federation / OIDC)**. No client secrets or certificates are ever copied or stored in a database.
-2. **Asynchronous Provisioning Saga (`HTTP 202` + Idempotent Reconciliation Loop)**: Provisioning a database, a storage account, and a container environment inside a customer's subscription takes `2 to 5 minutes` and can fail mid-flight if the customer's subscription hits a regional vCPU quota limit or a custom organizational policy blocks public IPs. Therefore, the Control Plane never provisions resources synchronously on an HTTP thread; it records a desired-state spec (`ProvisioningState = Provisioning`) and drives an idempotent, Kubernetes-style **Reconciliation Loop (Saga)** that converges the customer's Managed Resource Group toward the target state and surfaces actionable quota errors via the `HTTP 202` operation status endpoint (Module 22).
+2. **Asynchronous Provisioning Saga (`HTTP 202` + Idempotent Reconciliation Loop)**: Provisioning a database, a storage account, and a container environment inside a customer's subscription takes `2 to 5 minutes` and can fail mid-flight if the customer's subscription hits a regional vCPU quota limit or a custom organizational policy blocks public IPs. Therefore, the Control Plane never provisions resources synchronously on an HTTP thread; it records a desired-state spec (`ProvisioningState = Provisioning`) and drives an idempotent, Kubernetes-style **Reconciliation Loop (Saga)** that converges the customer's Managed Resource Group toward the target state and surfaces actionable quota errors via the `HTTP 202` operation status endpoint (Module 20).
 3. **Asynchronous Resource Projection and In-Subscription Evaluation**: As resources change inside the customer's cloud environment, change-notification streams project those resource states into the customer-owned data store inside the Managed Resource Group, where the customer-hosted evaluation container executes policy rules locally without shipping sensitive resource payloads across the internet to a shared multi-tenant cluster!
 
 ---
@@ -256,9 +256,9 @@ Across the **Multi-Tenancy Isolation Spectrum**, systems progress from **Shared 
 On high-throughput data planes, ingesting mixed-tenant blobs (`200 tenants/blob`) and flushing per tenant causes an order-of-magnitude throughput collapse due to $200\times$ object-store metadata round trips and memory fragmentation; combining **Claim-Check multi-part splitting**, **in-memory tenant batch coalescing (size or time threshold)**, and **`ArrayPool<byte>` buffer pooling** restores sequential I/O.
 Finally, **Stratified Tenant Tiers**, **per-tenant Token Buckets**, and **Deficit Round-Robin (`DRR`)** scheduling prevent Pareto mega-tenants from starving smaller tenants.
 
-To test your intuition before moving to Module 24, calculate this concrete fan-out trade-off: suppose a stream processor ingests `10 MB` mixed blobs where each blob contains events for `250 tenants` (`40 KB` per tenant per blob), and each cloud object-store `FlushBlob` operation has a fixed metadata latency overhead of `20 ms` plus a sequential transfer speed of `500 MB/s`.
+To test your intuition before moving to Module 22, calculate this concrete fan-out trade-off: suppose a stream processor ingests `10 MB` mixed blobs where each blob contains events for `250 tenants` (`40 KB` per tenant per blob), and each cloud object-store `FlushBlob` operation has a fixed metadata latency overhead of `20 ms` plus a sequential transfer speed of `500 MB/s`.
 1. If a single-threaded worker flushes all 250 tenant files immediately after every `10 MB` blob, how many milliseconds does it spend on `FlushBlob` metadata overhead vs actual byte transfer, and what is its effective throughput in `MB/s`?
-2. If the worker instead coalesces across **50 blobs** in memory before flushing (`2 MB` per tenant file), what does the effective throughput jump to, and what crash-recovery mechanism from Module 06/17 allows the worker to hold 50 blobs in volatile RAM without risking data loss if the pod crashes before flushing?
+2. If the worker instead coalesces across **50 blobs** in memory before flushing (`2 MB` per tenant file), what does the effective throughput jump to, and what crash-recovery mechanism from Modules 07 and 19 allows the worker to hold 50 blobs in volatile RAM without risking data loss if the pod crashes before flushing?
 *(Hint: check your Kafka consumer offset commit rule! Never commit the upstream Kafka/Event Hub offset until the coalesced batch is durably flushed to object storage!)*
 If that calculation and offset-commit invariant are not automatic, review **Section 3** before continuing.
 

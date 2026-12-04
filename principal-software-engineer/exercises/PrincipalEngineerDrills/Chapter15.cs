@@ -4,104 +4,196 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter15
 {
     [TestMethod]
-    public void Gfs_primary_chunk_server_pads_chunk_at_64mb_boundary_and_assigns_deterministic_append_offsets()
+    public void Pattern_matched_router_selects_most_specific_microservice_rule_without_hardcoded_addresses()
     {
-        GfsChunkPrimary primary = new GfsChunkPrimary(maxChunkBytes: 100);
+        PatternMatchingRouter router = new PatternMatchingRouter();
+        router.Register(new Dictionary<string, string> { ["role"] = "rollout", ["cmd"] = "evaluate" }, "DefaultRolloutEngine");
+        router.Register(
+            new Dictionary<string, string> { ["role"] = "rollout", ["cmd"] = "evaluate", ["region"] = "eu", ["tier"] = "critical" },
+            "EuCriticalRolloutEngine");
 
-        (bool RollToNextChunk, int Offset) append1 = primary.RecordAppend(recordBytes: 60);
-        (bool RollToNextChunk, int Offset) append2ExceedingBoundary = primary.RecordAppend(recordBytes: 50);
+        string? standardMatch = router.Resolve(new Dictionary<string, string>
+        {
+            ["role"] = "rollout",
+            ["cmd"] = "evaluate",
+            ["region"] = "us"
+        });
+        string? euCriticalMatch = router.Resolve(new Dictionary<string, string>
+        {
+            ["role"] = "rollout",
+            ["cmd"] = "evaluate",
+            ["region"] = "eu",
+            ["tier"] = "critical",
+            ["payload"] = "fw-4.2"
+        });
 
-        Assert.IsFalse(append1.RollToNextChunk);
-        Assert.AreEqual(0, append1.Offset);
-
-        // 60 + 50 > 100: Primary pads current chunk to 100 and instructs client to retry on next chunk!
-        Assert.IsTrue(append2ExceedingBoundary.RollToNextChunk);
-        Assert.AreEqual(100, primary.CurrentLengthBytes);
+        Assert.AreEqual("DefaultRolloutEngine", standardMatch);
+        Assert.AreEqual("EuCriticalRolloutEngine", euCriticalMatch);
     }
 
     [TestMethod]
-    public void Chubby_session_enters_jeopardy_grace_window_on_master_failover_and_validates_sequencers()
+    public void Transactional_outbox_and_idempotent_inbox_deliver_exactly_once_side_effects_under_duplicate_relay()
     {
-        ChubbyCoordinator cell = new ChubbyCoordinator(jeopardyGraceMs: 45_000);
-        ChubbySequencer seq1 = cell.AcquireExclusiveLock("/ls/cell/bigtable/master", "server-a", leaseExpiresAtMs: 10_000);
+        OutboxDatabase db = new OutboxDatabase();
+        IdempotentConsumerInbox consumer = new IdempotentConsumerInbox();
 
-        // At t = 12,000ms (2s after local lease expiry during Master failover), client is within 45s Jeopardy window
-        Assert.IsTrue(cell.IsSessionSavedByJeopardy("/ls/cell/bigtable/master", nowMs: 12_000));
+        db.SaveRolloutWithOutbox("rollout-1", "evt-100", "Activate:rollout-1");
 
-        // Once lease + jeopardy expires (at t = 60,000ms), server-b acquires the lock with higher sequencer generation
-        ChubbySequencer seq2 = cell.AcquireExclusiveLock("/ls/cell/bigtable/master", "server-b", leaseExpiresAtMs: 70_000, nowMs: 60_000);
-        Assert.IsFalse(cell.CheckSequencer(seq1));
-        Assert.IsTrue(cell.CheckSequencer(seq2));
-    }
-}
-
-file sealed class GfsChunkPrimary
-{
-    private readonly int _maxChunkBytes;
-
-    public int CurrentLengthBytes { get; private set; }
-
-    public GfsChunkPrimary(int maxChunkBytes)
-    {
-        _maxChunkBytes = maxChunkBytes;
-    }
-
-    public (bool RollToNextChunk, int Offset) RecordAppend(int recordBytes)
-    {
-        if (CurrentLengthBytes + recordBytes > _maxChunkBytes)
+        // Relay publishes outbox message twice (simulating crashed relay retry before marking published)
+        foreach ((string eventId, string payload) in db.GetUnpublishedOutboxEvents())
         {
-            CurrentLengthBytes = _maxChunkBytes;
-            return (RollToNextChunk: true, Offset: -1);
+            consumer.Process(eventId, payload);
+            consumer.Process(eventId, payload);
+            db.MarkOutboxPublished(eventId);
         }
 
-        int assignedOffset = CurrentLengthBytes;
-        CurrentLengthBytes += recordBytes;
-        return (RollToNextChunk: false, Offset: assignedOffset);
+        Assert.IsEmpty(db.GetUnpublishedOutboxEvents());
+        Assert.HasCount(1, consumer.AppliedEvents);
+        Assert.AreEqual("Activate:rollout-1", consumer.AppliedEvents[0]);
+    }
+
+    [TestMethod]
+    public void Saga_orchestrator_runs_compensating_transactions_in_reverse_order_when_step_fails()
+    {
+        List<string> auditTrail = new List<string>();
+        SagaStep[] steps =
+        [
+            new SagaStep(
+                Execute: () => { auditTrail.Add("Do:ReserveBudget"); return true; },
+                Compensate: () => auditTrail.Add("Undo:ReleaseBudget")),
+            new SagaStep(
+                Execute: () => { auditTrail.Add("Do:SignFirmware"); return true; },
+                Compensate: () => auditTrail.Add("Undo:RevokeSignature")),
+            new SagaStep(
+                Execute: () => { auditTrail.Add("Fail:ProvisionCdn"); return false; },
+                Compensate: () => auditTrail.Add("Undo:ProvisionCdn"))
+        ];
+
+        bool sagaSucceeded = SagaOrchestrator.Run(steps);
+
+        Assert.IsFalse(sagaSucceeded);
+        CollectionAssert.AreEqual(
+            new[] { "Do:ReserveBudget", "Do:SignFirmware", "Fail:ProvisionCdn", "Undo:RevokeSignature", "Undo:ReleaseBudget" },
+            auditTrail);
     }
 }
 
-file readonly record struct ChubbySequencer(string LockPath, long GenerationNumber);
-
-file sealed class ChubbyCoordinator
+file sealed class PatternMatchingRouter
 {
-    private readonly long _jeopardyGraceMs;
-    private readonly Dictionary<string, (string Owner, long LeaseExpiresAtMs, long Generation)> _locks =
-        new Dictionary<string, (string, long, long)>(StringComparer.Ordinal);
-    private long _generationCounter;
+    private readonly List<(Dictionary<string, string> Pattern, string TargetService)> _rules =
+        new List<(Dictionary<string, string>, string)>();
 
-    public ChubbyCoordinator(long jeopardyGraceMs)
+    public void Register(Dictionary<string, string> pattern, string targetService)
     {
-        _jeopardyGraceMs = jeopardyGraceMs;
+        _rules.Add((pattern, targetService));
     }
 
-    public ChubbySequencer AcquireExclusiveLock(string path, string owner, long leaseExpiresAtMs, long nowMs = 0)
+    public string? Resolve(IReadOnlyDictionary<string, string> message)
     {
-        if (_locks.TryGetValue(path, out (string Owner, long LeaseExpiresAtMs, long Generation) existing))
+        string? bestTarget = null;
+        int bestSpecificity = -1;
+
+        foreach ((Dictionary<string, string> pattern, string target) in _rules)
         {
-            if (nowMs < existing.LeaseExpiresAtMs + _jeopardyGraceMs)
+            bool allMatch = true;
+            foreach ((string k, string v) in pattern)
             {
-                throw new InvalidOperationException("Lock is still held or inside Jeopardy grace window.");
+                if (!message.TryGetValue(k, out string? msgVal) || !string.Equals(v, msgVal, StringComparison.Ordinal))
+                {
+                    allMatch = false;
+                    break;
+                }
+            }
+
+            if (allMatch && pattern.Count > bestSpecificity)
+            {
+                bestSpecificity = pattern.Count;
+                bestTarget = target;
             }
         }
 
-        _generationCounter++;
-        _locks[path] = (owner, leaseExpiresAtMs, _generationCounter);
-        return new ChubbySequencer(path, _generationCounter);
+        return bestTarget;
+    }
+}
+
+file sealed class OutboxDatabase
+{
+    private readonly Dictionary<string, string> _rollouts = new Dictionary<string, string>(StringComparer.Ordinal);
+    private readonly List<(string EventId, string Payload, bool Published)> _outbox = new List<(string, string, bool)>();
+
+    public void SaveRolloutWithOutbox(string rolloutId, string eventId, string eventPayload)
+    {
+        _rollouts[rolloutId] = "Active";
+        _outbox.Add((eventId, eventPayload, Published: false));
     }
 
-    public bool IsSessionSavedByJeopardy(string path, long nowMs)
+    public IReadOnlyList<(string EventId, string Payload)> GetUnpublishedOutboxEvents()
     {
-        if (!_locks.TryGetValue(path, out (string Owner, long LeaseExpiresAtMs, long Generation) existing))
+        List<(string, string)> pending = new List<(string, string)>();
+        foreach ((string id, string payload, bool published) in _outbox)
         {
-            return false;
+            if (!published)
+            {
+                pending.Add((id, payload));
+            }
         }
 
-        return nowMs <= existing.LeaseExpiresAtMs + _jeopardyGraceMs;
+        return pending;
     }
 
-    public bool CheckSequencer(ChubbySequencer sequencer)
+    public void MarkOutboxPublished(string eventId)
     {
-        return _locks.TryGetValue(sequencer.LockPath, out (string Owner, long LeaseExpiresAtMs, long Generation) active) &&
-               active.Generation == sequencer.GenerationNumber;
+        for (int i = 0; i < _outbox.Count; i++)
+        {
+            if (_outbox[i].EventId == eventId)
+            {
+                _outbox[i] = (_outbox[i].EventId, _outbox[i].Payload, true);
+            }
+        }
+    }
+}
+
+file sealed class IdempotentConsumerInbox
+{
+    private readonly HashSet<string> _processedIds = new HashSet<string>(StringComparer.Ordinal);
+    private readonly List<string> _appliedEvents = new List<string>();
+
+    public IReadOnlyList<string> AppliedEvents
+    {
+        get { return _appliedEvents; }
+    }
+
+    public void Process(string eventId, string payload)
+    {
+        if (_processedIds.Add(eventId))
+        {
+            _appliedEvents.Add(payload);
+        }
+    }
+}
+
+file sealed record SagaStep(Func<bool> Execute, Action Compensate);
+
+file static class SagaOrchestrator
+{
+    public static bool Run(ReadOnlySpan<SagaStep> steps)
+    {
+        int completedCount = 0;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            if (!steps[i].Execute())
+            {
+                for (int j = completedCount - 1; j >= 0; j--)
+                {
+                    steps[j].Compensate();
+                }
+
+                return false;
+            }
+
+            completedCount++;
+        }
+
+        return true;
     }
 }

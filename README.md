@@ -8,7 +8,7 @@ Each top-level folder is a complete, self-contained course written as a narrativ
 | Book | Topic | Time |
 | --- | --- | --- |
 | [`neural-networks/`](./neural-networks) | Neural networks, from the perceptron to the Transformer, with a PyTorch exercise companion. | ~55-60 h |
-| [`principal-software-engineer/`](./principal-software-engineer) | Distributed systems, storage engines, cloud architecture, algorithms at scale, multi-tenant platform architecture, production AI, and Principal engineering leadership, with an offline C# exercise companion. | ~70-75 h |
+| [`principal-software-engineer/`](./principal-software-engineer) | Principal distributed systems engineering: consensus, storage engines, cloud security & observability, multi-tenant platforms, algorithms at scale, and technical leadership (language-agnostic concepts with an offline C# drill suite). | ~75-80 h |
 | [`rust-for-csharp-engineers/`](./rust-for-csharp-engineers) | Rust for senior .NET engineers: language core, ecosystem crates, and a shipped CLI capstone. | ~55-60 h |
 
 ## Book structure

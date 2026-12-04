@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Text;
 
 namespace PrincipalEngineerDrills;
@@ -7,167 +6,167 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter09
 {
     [TestMethod]
-    public void Bloom_filter_produces_zero_false_negatives_and_bounded_false_positives()
+    public void Consistent_hash_ring_with_virtual_nodes_moves_only_fractional_keys_and_picks_distinct_physical_replicas()
     {
-        (int mBits, int kHashes) = BloomFilter.CalculateOptimalSizing(expectedItems: 1_000, targetFalsePositiveRate: 0.01);
-        Assert.IsTrue(mBits is > 9_000 and < 10_500);
-        Assert.AreEqual(7, kHashes);
+        ConsistentHashRing ring = new ConsistentHashRing(virtualNodesPerServer: 128);
+        ring.AddNode("node-a");
+        ring.AddNode("node-b");
+        ring.AddNode("node-c");
 
-        BloomFilter filter = new BloomFilter(mBits, kHashes);
+        Dictionary<string, string> initialOwners = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 0; i < 1_000; i++)
         {
-            filter.Add($"present-key-{i}");
+            string key = $"device-{i}";
+            initialOwners[key] = ring.GetPrimaryNode(key);
         }
 
+        ring.AddNode("node-d");
+        int movedCount = 0;
         for (int i = 0; i < 1_000; i++)
         {
-            Assert.IsTrue(filter.MightContain($"present-key-{i}"));
-        }
-
-        int falsePositives = 0;
-        for (int i = 0; i < 10_000; i++)
-        {
-            if (filter.MightContain($"absent-key-{i}"))
+            string key = $"device-{i}";
+            if (ring.GetPrimaryNode(key) != initialOwners[key])
             {
-                falsePositives++;
+                movedCount++;
             }
         }
 
-        double empiricalFpRate = falsePositives / 10_000.0;
-        Assert.IsLessThan(0.025, empiricalFpRate);
+        Assert.IsTrue(movedCount > 150 && movedCount < 350);
+
+        IReadOnlyList<string> preferenceList = ring.GetPreferenceList("device-42", replicaCount: 3);
+        Assert.HasCount(3, preferenceList);
+        Assert.AreEqual(3, preferenceList.Distinct(StringComparer.Ordinal).Count());
     }
 
     [TestMethod]
-    public void Count_min_sketch_never_underestimates_and_supports_distributed_matrix_merging()
+    public void Rendezvous_hashing_achieves_minimal_disruption_without_ring_state()
     {
-        CountMinSketch sketchA = new CountMinSketch(depth: 5, width: 512);
-        CountMinSketch sketchB = new CountMinSketch(depth: 5, width: 512);
+        string[] initialNodes = ["node-a", "node-b", "node-c"];
+        string[] expandedNodes = ["node-a", "node-b", "node-c", "node-d"];
 
-        sketchA.Increment("tenant-hot", 100);
-        sketchA.Increment("tenant-cold", 5);
-        sketchB.Increment("tenant-hot", 150);
-
-        sketchA.MergeInPlace(sketchB);
-
-        long hotEstimate = sketchA.EstimateFrequency("tenant-hot");
-        long coldEstimate = sketchA.EstimateFrequency("tenant-cold");
-
-        Assert.IsTrue(hotEstimate >= 250 && hotEstimate <= 260);
-        Assert.IsTrue(coldEstimate >= 5 && coldEstimate <= 15);
-    }
-}
-
-file sealed class BloomFilter
-{
-    private readonly BitArray _bits;
-    private readonly int _mBits;
-    private readonly int _kHashes;
-
-    public BloomFilter(int mBits, int kHashes)
-    {
-        _mBits = mBits;
-        _kHashes = kHashes;
-        _bits = new BitArray(mBits);
-    }
-
-    public static (int MBits, int KHashes) CalculateOptimalSizing(int expectedItems, double targetFalsePositiveRate)
-    {
-        double ln2 = Math.Log(2.0);
-        int m = (int)Math.Ceiling(-(expectedItems * Math.Log(targetFalsePositiveRate)) / (ln2 * ln2));
-        int k = (int)Math.Round((m / (double)expectedItems) * ln2);
-        return (m, Math.Max(1, k));
-    }
-
-    public void Add(string item)
-    {
-        (uint h1, uint h2) = ComputeDoubleHash(item);
-        for (int i = 0; i < _kHashes; i++)
+        int moved = 0;
+        for (int i = 0; i < 1_000; i++)
         {
-            int bitIndex = (int)((h1 + ((uint)i * h2)) % (uint)_mBits);
-            _bits.Set(bitIndex, true);
-        }
-    }
-
-    public bool MightContain(string item)
-    {
-        (uint h1, uint h2) = ComputeDoubleHash(item);
-        for (int i = 0; i < _kHashes; i++)
-        {
-            int bitIndex = (int)((h1 + ((uint)i * h2)) % (uint)_mBits);
-            if (!_bits.Get(bitIndex))
+            string key = $"key-{i}";
+            string before = RendezvousHasher.SelectTopK(initialNodes, key, k: 1)[0];
+            string after = RendezvousHasher.SelectTopK(expandedNodes, key, k: 1)[0];
+            if (before != after)
             {
-                return false;
+                Assert.AreEqual("node-d", after);
+                moved++;
             }
         }
 
-        return true;
+        Assert.IsTrue(moved > 180 && moved < 320);
+    }
+}
+
+file sealed class ConsistentHashRing
+{
+    private readonly int _virtualNodesPerServer;
+    private readonly SortedList<uint, string> _ring = new SortedList<uint, string>();
+
+    public ConsistentHashRing(int virtualNodesPerServer)
+    {
+        _virtualNodesPerServer = virtualNodesPerServer;
     }
 
-    internal static (uint H1, uint H2) ComputeDoubleHash(string text)
+    public void AddNode(string physicalNodeId)
+    {
+        for (int v = 0; v < _virtualNodesPerServer; v++)
+        {
+            uint token = Hash32($"{physicalNodeId}#vnode{v}");
+            _ring[token] = physicalNodeId;
+        }
+    }
+
+    public string GetPrimaryNode(string key)
+    {
+        return GetPreferenceList(key, replicaCount: 1)[0];
+    }
+
+    public IReadOnlyList<string> GetPreferenceList(string key, int replicaCount)
+    {
+        uint keyHash = Hash32(key);
+        IList<uint> tokens = _ring.Keys;
+        IList<string> nodes = _ring.Values;
+
+        int startIdx = BinarySearchFirstGreaterOrEqual(tokens, keyHash);
+        List<string> result = new List<string>(replicaCount);
+        HashSet<string> seenPhysical = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int offset = 0; offset < tokens.Count && result.Count < replicaCount; offset++)
+        {
+            int idx = (startIdx + offset) % tokens.Count;
+            string candidateNode = nodes[idx];
+            if (seenPhysical.Add(candidateNode))
+            {
+                result.Add(candidateNode);
+            }
+        }
+
+        return result;
+    }
+
+    private static int BinarySearchFirstGreaterOrEqual(IList<uint> sortedTokens, uint target)
+    {
+        int low = 0;
+        int high = sortedTokens.Count - 1;
+        int answer = 0;
+
+        while (low <= high)
+        {
+            int mid = low + ((high - low) / 2);
+            if (sortedTokens[mid] >= target)
+            {
+                answer = mid;
+                high = mid - 1;
+            }
+            else
+            {
+                low = mid + 1;
+            }
+        }
+
+        return answer;
+    }
+
+    internal static uint Hash32(string text)
     {
         ReadOnlySpan<byte> bytes = Encoding.UTF8.GetBytes(text);
-        uint h1 = 2166136261u;
-        uint h2 = 0x9e3779b9u;
+        uint h = 2166136261u;
         foreach (byte b in bytes)
         {
-            h1 = (h1 ^ b) * 16777619u;
-            h2 = (h2 ^ b) * 0x85ebca6bu;
+            h ^= b;
+            h *= 16777619u;
         }
 
-        h1 ^= h1 >> 16;
-        h2 = (h2 ^ (h2 >> 13)) | 1u;
-        return (h1, h2);
+        h ^= h >> 16;
+        h *= 0x85ebca6bu;
+        h ^= h >> 13;
+        h *= 0xc2b2ae35u;
+        h ^= h >> 16;
+        return h;
     }
 }
 
-file sealed class CountMinSketch
+file static class RendezvousHasher
 {
-    private readonly int _depth;
-    private readonly int _width;
-    private readonly long[,] _table;
-
-    public CountMinSketch(int depth, int width)
+    public static IReadOnlyList<string> SelectTopK(ReadOnlySpan<string> nodes, string key, int k)
     {
-        _depth = depth;
-        _width = width;
-        _table = new long[depth, width];
-    }
-
-    public void Increment(string item, long count = 1)
-    {
-        (uint h1, uint h2) = BloomFilter.ComputeDoubleHash(item);
-        for (int r = 0; r < _depth; r++)
+        List<(string Node, uint Weight)> scored = new List<(string, uint)>(nodes.Length);
+        foreach (string node in nodes)
         {
-            int col = (int)((h1 + ((uint)(r + 1) * h2)) % (uint)_width);
-            _table[r, col] += count;
-        }
-    }
-
-    public long EstimateFrequency(string item)
-    {
-        (uint h1, uint h2) = BloomFilter.ComputeDoubleHash(item);
-        long minVal = long.MaxValue;
-        for (int r = 0; r < _depth; r++)
-        {
-            int col = (int)((h1 + ((uint)(r + 1) * h2)) % (uint)_width);
-            long cell = _table[r, col];
-            if (cell < minVal)
-            {
-                minVal = cell;
-            }
+            scored.Add((node, ConsistentHashRing.Hash32($"{node}||{key}")));
         }
 
-        return minVal;
-    }
-
-    public void MergeInPlace(CountMinSketch other)
-    {
-        for (int r = 0; r < _depth; r++)
+        scored.Sort(static (a, b) => b.Weight.CompareTo(a.Weight));
+        List<string> topK = new List<string>(Math.Min(k, scored.Count));
+        for (int i = 0; i < scored.Count && i < k; i++)
         {
-            for (int c = 0; c < _width; c++)
-            {
-                _table[r, c] += other._table[r, c];
-            }
+            topK.Add(scored[i].Node);
         }
+
+        return topK;
     }
 }

@@ -1,15 +1,15 @@
-# 19: Trees, Tries, Skip Lists, and Spatial Indexing
+# 24: Trees, Tries, Skip Lists, and Spatial Indexing
 
 Hierarchical and ordered data structures are the workhorses of systems engineering.
-In Module 06 we saw how disk-based **B+Trees** and in-memory **LSM-Tree MemTables** power storage engines, and in Module 14 we saw how **Composite ASTs** evaluate boolean applicability rules.
-At the Principal level, you need both a command of **in-memory ordered structures and their balancing/concurrency trade-offs** (`Binary Search Trees`, `AVL Trees`, `Red-Black Trees`, `Skip Lists`, and `.NET`'s `SortedDictionary` vs `SortedList`), a command of **tree traversal invariants** (`Depth-First` and `Breadth-First`), and a command of the specialized trees that solve **prefix matching** (`Tries` and `Radix/Patricia Trees` for autocomplete and IP routing) and **multi-dimensional spatial queries** (`Quad-Trees`, `Geohashes`, and `R-Trees` for geospatial proximity).
-This module connects the data-structure mechanics to their .NET implementations and production system applications.
+In Module 07 we saw how disk-based **B+Trees** and in-memory **LSM-Tree MemTables** power storage engines, and in Module 16 we saw how **Composite ASTs** evaluate boolean applicability rules.
+At the Principal level, you need a command of **in-memory ordered structures and their balancing/concurrency trade-offs** (`Binary Search Trees`, `AVL Trees`, `Red-Black Trees`, `Skip Lists`, and flat sorted-array tables), **tree traversal invariants** (`Depth-First` and `Breadth-First`), and the specialized trees that solve **prefix matching** (`Tries` and `Radix/Patricia Trees` for autocomplete and IP routing) and **multi-dimensional spatial queries** (`Quad-Trees`, `Geohashes`, and `R-Trees` for geospatial proximity).
+This module connects the data-structure mechanics to concrete runtime memory layouts (using `.NET`, `C++`, `Java`, and `Rust` collections as case studies) and production system applications.
 
-> **Prerequisite:** [Module 06: Write-Ahead Logs and Storage Engines](./06-write-ahead-logs-and-storage-engines.md) and [Module 18: Capacity Planning and Asymptotic Analysis](./18-capacity-planning-and-asymptotic-analysis.md).
+> **Prerequisite:** [Module 02: Capacity Planning and Asymptotic Analysis](./02-capacity-planning-and-asymptotic-analysis.md) and [Module 07: Write-Ahead Logs and Storage Engines](./07-write-ahead-logs-and-storage-engines.md).
 
 ---
 
-## 1. BSTs, AVL rotations, Red-Black invariants, Skip Lists, and .NET ordered collections
+## 1. BSTs, AVL rotations, Red-Black invariants, Skip Lists, and ordered memory layouts
 
 A **Tree** is a connected, acyclic undirected graph rooted at a single **Root** node (at `depth = 0`), where every other node has exactly one **Parent** and zero or more **Children** (nodes with zero children are **Leaf** nodes; nodes with at least one child are **Internal** nodes)[^skiena-adm].
 The **Height** $H$ of a tree is the number of edges on the longest path from the Root to a Leaf.
@@ -80,14 +80,14 @@ Level 0 (All keys): [HEAD] -> [5]-> [ 10 ] -> [ 20 ] -> [35] -> [42]-> [ 50 ] ->
 - **Search (`O(log N)` expected)**: Start at the highest level of `HEAD`. Walk right at the current level as long as `curr.Next[level].Key < target`; when the next key would overshoot `target`, drop down one level (`level--`) and continue until reaching `Level 0`.
 - **Why Skip Lists Win for Concurrent MemTables**: Inserting a new node at height $h$ only splices `Next` pointers strictly between its immediate predecessors and successors at levels `0..h`, with **zero tree rotations**! Using atomic compare-and-swap (`Interlocked.CompareExchange(ref pred.Next[level], newNode, succ)` in C#), threads insert keys concurrently at different points of the list with **zero locks**, and a range scan simply walks `Level 0` sequentially!
 
-### 4. Choosing the Right Ordered Collection in .NET (`SortedDictionary` vs `SortedList`)
+### 4. Runtime Memory-Layout Case Study: Node Trees vs Contiguous Sorted Arrays
 
-In C#/.NET, two built-in generic collections maintain keys in sorted order, and confusing them is a classic performance bug:
-- **`SortedDictionary<TKey, TValue>` (and `SortedSet<T>`)**: Implemented as a **Red-Black Tree** where every entry allocates a separate `Node` object on the managed heap. Lookups, insertions, and removals all run in **$O(\log N)$** time.*(Note: `System.Collections.Immutable.ImmutableSortedSet<T>` and `ImmutableSortedDictionary<TKey, TValue>` use an **AVL Tree** with structural path-copying so readers can snapshot state lock-free!)*
-- **`SortedList<TKey, TValue>`**: Despite the name, `SortedList` is **not** a linked list! It is backed by **two contiguous flat arrays: `TKey[] keys` and `TValue[] values`** kept sorted by key.
-  - **Lookups (`TryGetValue`, index access `list.Keys[i]`)**: Run `Array.BinarySearch` in **$O(\log N)$ time with far better L1/L2 CPU cache locality and a fraction of the GC memory footprint** of `SortedDictionary` (zero per-node object headers or left/right/color fields).
-  - **Insertions and Removals at random keys**: Require `Array.Copy` to shift all subsequent array elements in **$O(N)$ time** (unless keys are appended in ascending order, which is $O(1)$ amortized!).
-  - **Principal Rule for .NET**: Use **`SortedList<TKey, TValue>`** when the dataset is small-to-medium, populated in sorted order, or read-dominated (`100:1` reads to writes); use **`SortedDictionary<TKey, TValue>`** when random insertions and deletions are frequent on large collections.
+Across systems languages (`C++`, `Rust`, `Java`, `Go`, and `.NET`), standard libraries expose a fundamental trade-off between **pointer-linked tree nodes** and **contiguous sorted array buffers** (for example, `C++ std::map` vs `boost::container::flat_map` or `Rust BTreeMap`, and `.NET SortedDictionary<K,V>` vs `SortedList<K,V>`):
+- **Pointer-Linked Balanced Trees (`.NET SortedDictionary<TKey, TValue>`, `Java TreeMap`, `C++ std::map`)**: Implemented as a **Red-Black Tree** where every entry allocates a separate `Node` object on the heap. Lookups, insertions, and removals all run in **$O(\log N)$** time, at the cost of per-node pointer overhead and L1/L2 cache misses on each hop. *(Immutable persistent variants like `.NET ImmutableSortedDictionary` use an **AVL Tree** with structural path-copying for lock-free snapshots.)*
+- **Contiguous Flat Sorted Arrays (`.NET SortedList<TKey, TValue>`, `C++ flat_map`)**: Despite `.NET`'s historical name, `SortedList` is not a linked list. It is backed by **two contiguous flat arrays (`TKey[] keys` and `TValue[] values`)** kept sorted by key (while `Rust`'s `std::collections::BTreeMap` generalizes this into cache-line-sized in-memory B-Tree nodes!).
+  - **Lookups**: Run binary search in **$O(\log N)$ time with superior L1/L2 CPU cache locality and minimal heap overhead** (zero per-node object headers or child/color fields).
+  - **Insertions and Removals at random keys**: Shift subsequent array elements in **$O(N)$ time** (`memmove` / `Array.Copy`), unless keys are appended in ascending order ($O(1)$ amortized).
+  - **Architectural Rule**: Prefer **flat sorted arrays or in-memory B-Trees** when datasets are small-to-medium, populated in sorted order, or heavily read-dominated (`100:1` reads to writes); prefer **Red-Black Trees or Skip Lists** when random concurrent mutations dominate on large collections.
 
 | Ordered structure | Lookup / Range | Insert / Delete | Concurrency & Memory Profile | Where it is used in practice |
 | --- | --- | --- | --- | --- |
@@ -96,7 +96,7 @@ In C#/.NET, two built-in generic collections maintain keys in sorted order, and 
 | **Red-Black Tree** | $O(\log N)$ ($\le 2 \log_2 N$) | $\le 2$ / $\le 3$ rotations ($O(1)$) | 1 heap `Node` per entry; rotations touch ancestors. | `.NET SortedDictionary<K,V>`, `SortedSet<T>`, C++ `std::map`. |
 | **Flat Sorted Arrays** | $O(\log N)$ (`BinarySearch`) | **$O(N)$** (`Array.Copy` shift) | Best L1/L2 cache locality and lowest GC footprint (2 arrays total). | **`.NET SortedList<K,V>`**, SSTable index blocks. |
 | **Skip List** | $O(\log N)$ expected | $O(\log N)$ expected (**0 rotations!**) | Lock-free concurrent `CAS` inserts; contiguous `Level 0` range scan. | **RocksDB / Cassandra `MemTable`**, **Redis `ZSET`**, `ConcurrentSkipListMap`. |
-| **B+Tree (Module 06)** | $O(\log_b N)$ ($b \approx 200\text{--}500$) | Page split / merge ($4\text{--}16\text{ KB}$) | Packed page arrays minimize disk IOPS and RAM cache misses. | Disk & SSD storage engines (`PostgreSQL`, `InnoDB`, `SQL Server`). |
+| **B+Tree (Module 07)** | $O(\log_b N)$ ($b \approx 200\text{--}500$) | Page split / merge ($4\text{--}16\text{ KB}$) | Packed page arrays minimize disk IOPS and RAM cache misses. | Disk & SSD storage engines (`PostgreSQL`, `InnoDB`, `SQL Server`). |
 
 ---
 
@@ -264,7 +264,7 @@ public sealed class PrefixTrie
 
 Now suppose your query is two-dimensional: *"Find all connected delivery vehicles or healthy edge gateways within a 5 km bounding box around `(Latitude = 47.6062, Longitude = -122.3321)`."*
 Why does a standard B+Tree index on `(Latitude, Longitude)` perform poorly on 2D bounding-box queries (`WHERE Lat BETWEEN 47.55 AND 47.65 AND Lon BETWEEN -122.40 AND -122.25`)?
-Remember the **Equality-Before-Range rule** of composite B+Trees from Module 07: once the first column (`Latitude`) is queried with a `BETWEEN` range, the second column (`Longitude`) is no longer globally sorted across that slice! The database must scan *every single point around the entire globe* that sits between latitudes `47.55` and `47.65` (from Seattle to Montana to Paris!) and filter `Longitude` row by row.
+Remember the **Equality-Before-Range rule** of composite B+Trees from Module 08: once the first column (`Latitude`) is queried with a `BETWEEN` range, the second column (`Longitude`) is no longer globally sorted across that slice! The database must scan *every single point around the entire globe* that sits between latitudes `47.55` and `47.65` (from Seattle to Montana to Paris!) and filter `Longitude` row by row.
 
 To index 2D (or $k$-D) space so that points close together in physical space are stored together in the index, we use **Spatial Indexing**:
 
@@ -326,7 +326,7 @@ Algorithmic operations over binary trees map onto **Preorder** (top-down bounds,
 For string keys, **Prefix Tries** and path-compressed **Radix Trees** deliver $O(L)$ prefix searches, lexicographical autocomplete, and **Longest-Prefix Match (LPM)** routing.
 For 2D geospatial coordinates, **Quad-Trees** recursively subdivide crowded quadrants into `NW, NE, SW, SE` leaves, **Geohashes** interleave coordinate bits to turn 2D cells into 1D prefix strings, and **R-Trees** balance minimum bounding rectangles on disk.
 
-To test your understanding before moving to Module 20, trace this changed case: suppose two delivery vans are parked just **10 meters apart** on opposite sides of the **Prime Meridian (`Longitude = -0.00005` and `Longitude = +0.00005`)** in London.
+To test your understanding before moving to Module 25, trace this changed case: suppose two delivery vans are parked just **10 meters apart** on opposite sides of the **Prime Meridian (`Longitude = -0.00005` and `Longitude = +0.00005`)** in London.
 Why do their **Geohash strings** differ in the **very first character** (having zero shared prefix at all!) despite being only 10 meters apart physically, and why must every production Geohash proximity search compute and query **all 9 cells (the center Geohash cell plus its 8 adjacent neighbor cells)** rather than querying only the center Geohash prefix?
 If that prime-meridian / cell-boundary edge case is not crystal clear, review **Section 4** before continuing.
 
