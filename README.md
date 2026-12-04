@@ -7,6 +7,7 @@ Each top-level folder is a complete, self-contained course written as a narrativ
 
 | Book | Topic | Time |
 | --- | --- | --- |
+| [`azure-for-principal-engineers/`](./azure-for-principal-engineers) | Azure internals for Principal service builders: ARM & Resource Providers, Entra/IMDS/WIF identity, Key Vault/HSM, Private Link & SNAT, Storage & Cosmos DB physics, messaging, SDP stamps, Sovereign clouds, and `Azure.Core`/KQL, with an offline C# drill suite. | ~25-27 h |
 | [`neural-networks/`](./neural-networks) | Neural networks, from the perceptron to the Transformer, with a PyTorch exercise companion. | ~55-60 h |
 | [`principal-software-engineer/`](./principal-software-engineer) | Principal distributed systems engineering: consensus, storage engines, cloud security & observability, multi-tenant platforms, algorithms at scale, and technical leadership (language-agnostic concepts with an offline C# drill suite). | ~75-80 h |
 | [`rust-for-csharp-engineers/`](./rust-for-csharp-engineers) | Rust for senior .NET engineers: language core, ecosystem crates, and a shipped CLI capstone. | ~55-60 h |
@@ -17,6 +18,7 @@ Each book lives in its own top-level `kebab-case` folder and follows the same la
 
 ```
 learning/
+├── azure-for-principal-engineers/
 ├── neural-networks/
 ├── principal-software-engineer/
 └── rust-for-csharp-engineers/
