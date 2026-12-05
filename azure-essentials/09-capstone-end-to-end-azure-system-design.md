@@ -1,6 +1,6 @@
 # 09: Capstone: End-to-End Azure System Design
 
-In a 60-minute Principal system-design interview, success comes from driving a structured conversation: locking down requirements and scale math first, sketching a clean separation between Control Plane and cellular Data Planes, choosing the simplest Azure service that fits each access pattern, and proactively calling out failure modes before the interviewer has to poke holes in your drawing.
+In a 60-minute system-design interview, success comes from driving a structured conversation: locking down requirements and scale math first, sketching a clean separation between Control Plane and cellular Data Planes, choosing the simplest Azure service that fits each access pattern, and proactively calling out failure modes before the interviewer has to poke holes in your drawing.
 
 This capstone walks through our running example (**`Meridian`**) the way you would present and defend it on a whiteboard.
 
@@ -44,25 +44,25 @@ Draw the boundary between the **Control Plane** and a **Regional Data Plane Stam
          +-----------------------------+-----------------------------+
          | (Control/Portal CRUD)                                     | (Public Agent Ingest via Private Link)
          v                                                           v
-+-----------------------------------------+     +---------------------------------------------------------+
-| CONTROL PLANE (Regional Active/Passive) |     | REGIONAL DATA PLANE STAMP (Dedicated Azure Subscription)|
-|  * APIM + Container Apps / App Service  |     |  * Deployed across AZ 1, AZ 2, AZ 3 (Zero Public IPs)   |
-|  * PostgreSQL Flexible Server (ZRS HA   |     |                                                         |
-|    + PgBouncer): Accounts, RBAC, Billing|     | [ Customer VNet PE ] ==(Private Link)==> [ PLS + ILB ]  |
-|  * Service Bus (Sessions): Provisioning |     |                                                |        |
-|    & Rule-Compilation Sagas             |     |                                                v        |
-+--------------------|--------------------+     |          [ AKS Gateways & Stream Evaluators ]           |
-                     |                          |          (Workload Identity UAMI, Cached Rules & DEKs)  |
-    (Async Snapshot Publish to Stamp Blob;      |            /            |               |            \  |
-     ZERO Sync Control-Plane Calls on Hot Path) |           v             v               v             v |
-                     +------------------------->| [ Event Hubs ]  [ ZRS ADLS Gen2 ] [ Cosmos DB ] [ Service Bus ]
-                                                | (Partitioned    (Parquet Capture,  (HPK Findings (Session FIFO
-                                                |  Stream)         Rule Snapshots)    + 30d TTL)    Webhooks -> NAT Gw)
-                                                +---------------------------------------------------------+
-                                                | Shared Stamp Services: Managed Redis (Rate Limits/Cache),|
-                                                | Customer Key Vault (CMK Wrap/Unwrap off hot path),      |
-                                                | OpenTelemetry -> Azure Monitor + Azure Data Explorer    |
-                                                +---------------------------------------------------------+
++-----------------------------------------+     +---------------------------------------------------------------+
+| CONTROL PLANE (Regional Active/Passive) |     | REGIONAL DATA PLANE STAMP (Dedicated Azure Subscription)      |
+|  * APIM + Container Apps / App Service  |     |  * Deployed across AZ 1, AZ 2, AZ 3 (Zero Public IPs)         |
+|  * PostgreSQL Flexible Server (ZRS HA   |     |                                                               |
+|    + PgBouncer): Accounts, RBAC, Billing|     |  [ Customer VNet PE ] ==(Private Link)==> [ PLS + Internal LB]|
+|  * Service Bus (Sessions): Provisioning |     |                                                     |         |
+|    & Rule-Compilation Sagas             |     |                                                     v         |
++--------------------|--------------------+     |             [ AKS Gateways & Stream Evaluators ]              |
+                     |                          |             (Workload Identity UAMI, Cached Rules & DEKs)     |
+    (Async Snapshot Publish to Stamp Blob;      |               /              |               |             \  |
+     ZERO Sync Control-Plane Calls on Hot Path) |              v               v               v              v |
+                     +------------------------->|  [ Event Hubs ]    [ ZRS ADLS Gen2 ]  [ Cosmos DB ]  [ Service|
+                                                |  (Partitioned      (Parquet Capture,  (HPK Findings   Bus FIFO|
+                                                |   Stream)           Rule Snapshots)    + 30d TTL)     -> NAT) |
+                                                +---------------------------------------------------------------+
+                                                | Shared Stamp Services: Managed Redis (Rate Limits & Cache),   |
+                                                | Customer Key Vault (CMK Wrap/Unwrap off hot path),            |
+                                                | OpenTelemetry -> Azure Monitor + Azure Data Explorer          |
+                                                +---------------------------------------------------------------+
 ```
 
 ---
@@ -96,7 +96,7 @@ Draw the boundary between the **Control Plane** and a **Regional Data Plane Stam
 Expect the interviewer to challenge specific boxes on your diagram.
 Here is how to defend each choice concisely while acknowledging when an alternative would make sense:
 
-| Likely Interviewer Probe | Direct Principal Defense |
+| Likely Interviewer Probe | Architectural Defense |
 | --- | --- |
 | *"Why use both `PostgreSQL` and `Cosmos DB`? Couldn't one database do everything?"* | Different access shapes: `PostgreSQL` handles low-QPS relational billing, plans, and org RBAC cleanly with joins and foreign keys; `Cosmos DB` absorbs high-throughput partitioned findings (`30-day TTL`, Change Feed, `HPK` past `20 GB`/tenant). At smaller startup scale (`< 5K writes/sec`), starting on `PostgreSQL` alone (partitioned tables) would be simpler and cheaper until write scale justifies splitting. |
 | *"Why run ingestion/evaluators on `AKS` instead of `Azure Functions` or `Container Apps`?"* | Sustained `500K–1.2M events/sec` benefits from long-lived processes holding warm in-memory rule caches, cached `CMK` `DEK`s, and tuned compute node pools. If traffic were `10x` smaller or bursty without custom node needs, **`Container Apps`** would cut Kubernetes operational overhead substantially. |

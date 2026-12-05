@@ -13,14 +13,14 @@ This module establishes the three foundational mental models behind every sound 
 
 ## 1. Physical topology: Geographies, Regions, Availability Zones, and unpaired regions
 
-Azure organizes physical infrastructure into nested fault and latency perimeters[^waf-az]:
+Azure groups physical infrastructure into three nested geographic and fault boundaries[^waf-az][^az-overview]:
 - **Geography** (such as United States, Europe, or Japan): A legal, regulatory, and data-residency boundary containing multiple regions.
-- **Region** (such as `eastus2`, `westeurope`, or `italynorth`): A metropolitan cluster of datacenters interconnected by a high-bandwidth optical fiber network with sub-two-millisecond round-trip latency.
-- **Availability Zones (`AZs`)**: Three or more physically separate locations within a region, each with independent utility power, backup generators, cooling, and network paths.
+- **Region** (such as `eastus2`, `westeurope`, or `italynorth`): A metropolitan cluster of datacenters connected over a dedicated high-capacity regional fiber network.
+- **Availability Zones (`AZs`)**: Physically separate groups of one or more datacenters within a region, typically spaced several kilometers apart (and within roughly 100 kilometers), each with independent utility power, backup generators, cooling, and network paths.
 
-That sub-two-millisecond intra-region latency is the physical property that shapes high-availability design.
-Because Availability Zones sit close enough for fast synchronous network round trips yet far enough apart to isolate power-grid failures, cooling losses, and localized floods, **multi-AZ deployment gives you synchronous quorum replication (`RPO = 0`, zero data loss) with minimal write latency penalty**[^waf-az].
-Cross-region replication over hundreds or thousands of miles (`20 to 150 ms` RTT) almost always has to be **asynchronous (`RPO > 0`)** unless your workload can tolerate tens of milliseconds of wide-area write latency on every commit.
+That metropolitan spacing gives Availability Zones a critical physical property: Microsoft engineers the inter-zone optical network inside a region for a target round-trip link latency of **under roughly `2 ms`**[^az-overview].
+Because zones are far enough apart to isolate power-grid failures, cooling losses, and localized floods yet close enough for single-digit-millisecond network round trips, **multi-AZ deployment enables synchronous quorum replication with a Recovery Point Objective of zero (`RPO = 0`, meaning zero committed data lost when a zone fails)**[^waf-az][^az-overview].
+By contrast, replicating across two distant regions separated by hundreds or thousands of kilometers adds `20 to 150 ms` of wide-area round-trip latency, so cross-region disaster recovery almost always uses **asynchronous replication (`RPO > 0`)** unless a workload can afford tens of milliseconds of latency on every write.
 
 When placing resources inside an AZ-enabled region, Azure offers three redundancy postures with different operational ownership[^waf-az]:
 
@@ -138,5 +138,6 @@ If that chain is clear, continue to [Module 02: Compute Hosting and Execution Mo
 ### Sources
 
 [^waf-az]: **Microsoft Azure Well-Architected Framework, *Recommendations for Using Availability Zones and Regions***: Physical fault domains, Zonal vs Zone-Redundant deployments, and multi-AZ regions without paired twins ([https://learn.microsoft.com/azure/well-architected/design-guides/regions-availability-zones](https://learn.microsoft.com/azure/well-architected/design-guides/regions-availability-zones)).
+[^az-overview]: **Microsoft Learn, *What Are Azure Availability Zones? (Inter-Zone Networking)***: Physical separation of zones within a metropolitan region and the `< ~2 ms` inter-zone round-trip network link latency target enabling synchronous replication ([https://learn.microsoft.com/azure/reliability/availability-zones-overview#inter-zone-networking](https://learn.microsoft.com/azure/reliability/availability-zones-overview#inter-zone-networking)).
 [^arm-throttling]: **Microsoft Learn, *Understand How Azure Resource Manager Throttles Requests***: Subscription and tenant regional token-bucket limits and Azure Resource Graph alternatives for inventory reads ([https://learn.microsoft.com/azure/azure-resource-manager/management/request-limits-and-throttling](https://learn.microsoft.com/azure/azure-resource-manager/management/request-limits-and-throttling)).
 [^arm-rel]: **Microsoft Learn, *Reliability in Azure Resource Manager***: Control-plane architecture, Resource Group regional metadata behavior, and static stability during control-plane disruptions ([https://learn.microsoft.com/azure/reliability/reliability-resource-manager](https://learn.microsoft.com/azure/reliability/reliability-resource-manager)).

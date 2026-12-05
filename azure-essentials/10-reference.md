@@ -65,7 +65,7 @@ These order-of-magnitude platform boundaries shape how Azure systems partition d
 
 ## 3. High-signal Azure production failure modes & fixes
 
-| Symptom in an Interview or Postmortem | Underlying Azure Root Cause | Clean Principal Fix |
+| Symptom in an Interview or Postmortem | Underlying Azure Root Cause | Architectural Fix |
 | --- | --- | --- |
 | **Entra / `IMDS` returns `HTTP 429`, or transient host blips cause auth failures** | Creating `DefaultAzureCredential` / `ManagedIdentityCredential` per request (bypassing MSAL cache) or running in `0-retry` probe mode. | Register explicit **`ManagedIdentityCredential` / `WorkloadIdentityCredential`** and SDK clients as **Singletons** (proactive `RefreshOn` caching, [Module 04](./04-entra-id-managed-identities-and-key-vault.md)). |
 | **CI/CD deployments fail with ARM `HTTP 429` across a shared subscription** | Fleet monitoring agents or operators are polling hundreds of ARM `GET` URLs in tight loops, draining subscription read buckets. | Replace ARM polling with **Azure Resource Graph (`ARG`)** queries or **Event Grid** resource notifications, and split stamps into separate subscriptions ([Module 01](./01-azure-hierarchy-regions-and-arm-fundamentals.md)). |

@@ -7,7 +7,7 @@ Each top-level folder is a complete, self-contained course written as a narrativ
 
 | Book | Topic | Time |
 | --- | --- | --- |
-| [`azure-for-principal-engineers/`](./azure-for-principal-engineers) | Supplemental Azure architecture refresher for Principal interviews: compute, ingress & Private Link, Entra identity & Key Vault, Storage/SQL/Redis/Cosmos DB, messaging, deployment stamps, safe rollouts, and observability, with design and troubleshooting scenarios. | ~10-12 h |
+| [`azure-essentials/`](./azure-essentials) | Azure architecture essentials for backend and distributed-systems engineers: compute, ingress & Private Link, Entra identity & Key Vault, Storage/SQL/Redis/Cosmos DB, messaging, deployment stamps, safe rollouts, and observability, with design and troubleshooting scenarios. | ~10-12 h |
 | [`neural-networks/`](./neural-networks) | Neural networks, from the perceptron to the Transformer, with a PyTorch exercise companion. | ~55-60 h |
 | [`principal-software-engineer/`](./principal-software-engineer) | Principal distributed systems engineering: consensus, storage engines, cloud security & observability, multi-tenant platforms, algorithms at scale, and technical leadership (language-agnostic concepts with an offline C# drill suite). | ~75-80 h |
 | [`rust-for-csharp-engineers/`](./rust-for-csharp-engineers) | Rust for senior .NET engineers: language core, ecosystem crates, and a shipped CLI capstone. | ~55-60 h |
@@ -18,7 +18,7 @@ Each book lives in its own top-level `kebab-case` folder and follows the same la
 
 ```
 learning/
-├── azure-for-principal-engineers/
+├── azure-essentials/
 ├── neural-networks/
 ├── principal-software-engineer/
 └── rust-for-csharp-engineers/

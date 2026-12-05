@@ -1,9 +1,9 @@
 # 00: Start Here
 
-Strong Principal Software Engineer interviews focus first on distributed-systems fundamentals: data modeling, partitioning, consistency, failure isolation, capacity math, and operational simplicity.
-When a design or architecture review is grounded on Azure, cloud fluency matters where those fundamentals meet real platform behavior.
+Strong system-design interviews and architecture reviews focus first on distributed-systems fundamentals: data modeling, partitioning, consistency, failure isolation, capacity math, and operational simplicity.
+Written for Senior, Staff, and Principal engineers, this guide focuses on the layer where those fundamentals meet real Microsoft Azure behavior.
 
-When you place a box for compute, ingress, storage, or messaging and name an Azure service, an experienced interviewer will naturally ask why that service fits better than its alternatives and how it behaves when a zone fails, a partition runs hot, or a downstream dependency throttles.
+When you place a box for compute, ingress, storage, or messaging and name an Azure service, an experienced reviewer or interviewer will naturally ask why that service fits better than its alternatives and how it behaves when a zone fails, a partition runs hot, or a downstream dependency throttles.
 Assuming `GRS` storage survives a single-datacenter outage without data loss, picking `Event Hubs` when a workflow needs per-message dead-lettering in `Service Bus`, putting `Key Vault` directly on a 50,000 RPS request path, or overlooking how `Cosmos DB` divides provisioned `RU/s` across physical partitions creates avoidable design risks.
 Explaining those exact mechanisms and tradeoffs clearly builds immediate confidence.
 
@@ -11,7 +11,7 @@ Explaining those exact mechanisms and tradeoffs clearly builds immediate confide
 
 This book is designed to be read either standalone or alongside [`../principal-software-engineer/`](../principal-software-engineer/):
 - **[`principal-software-engineer`](../principal-software-engineer/)**: Develops vendor-neutral distributed-systems theory from first principles (quorums, leases, B+Trees vs LSM-Trees, consistent hashing, envelope encryption, cellular control/data plane separation, and SLO burn rates).
-- **`azure-for-principal-engineers`**: Maps those architectural patterns onto **Azure's core building blocks** so you can design, review, and troubleshoot cloud systems fluently on Azure.
+- **`azure-essentials`**: Maps those architectural patterns onto **Azure's core building blocks** so you can design, review, and troubleshoot cloud systems fluently on Azure.
 
 Every chapter relies on connected prose, ASCII architecture diagrams, and side-by-side comparison matrices focused on architectural decisions and production failure modes.
 
@@ -72,6 +72,6 @@ Meridian ingests high-volume event streams from enterprise customers (both over 
 ## How to study actively
 
 When you read a comparison table in this guide, practice summarizing the decision rule in **one spoken sentence** as if you were standing at a whiteboard.
-After finishing a chapter, open [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md) and talk or jot through the recall questions and the two Principal scenarios before checking [`exercises/ANSWER-BOOK.md`](./exercises/ANSWER-BOOK.md).
+After finishing a chapter, open [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md) and talk or jot through the recall questions and the two scenarios before checking [`exercises/ANSWER-BOOK.md`](./exercises/ANSWER-BOOK.md).
 
 Begin with [Module 01: Azure Hierarchy, Regions, and ARM Fundamentals](./01-azure-hierarchy-regions-and-arm-fundamentals.md).

@@ -13,7 +13,8 @@ This module gives you a clear mental map of Azure's ingress layers, **Azure Priv
 
 ## 1. Global vs regional ingress: Front Door, App Gateway, Load Balancer, and APIM
 
-Azure provides four distinct front-door and load-balancing services because Layer-4 packet forwarding, regional Layer-7 HTTP routing, global Anycast edge acceleration, and API product governance solve different problems[^lb-tree]:
+Azure provides four distinct front-door and load-balancing services because Layer-4 (`L4` TCP/UDP) packet forwarding, regional Layer-7 (`L7` HTTP/HTTPS) routing, global edge acceleration, and API product governance solve different problems[^lb-tree].
+At the global edge, **Azure Front Door** operates across more than a hundred Microsoft Edge Points of Presence (`PoPs`), running **Web Application Firewall (`WAF`)** rules and **split-TCP** termination (completing the client's TCP and TLS handshakes at a nearby local `PoP` in a few milliseconds rather than paying multiple trans-oceanic round trips to the origin region)[^lb-tree]:
 
 ```text
                        [ Global Internet Clients ]
@@ -34,7 +35,7 @@ Azure provides four distinct front-door and load-balancing services because Laye
 +-----------------------------------+       +-----------------------------------+
 ```
 
-Use two axes (**OSI Layer `L4 vs L7`** and **Scope `Global vs Regional`**) plus **API Governance** to tell them apart instantly[^lb-tree]:
+Use two axes (**OSI Layer `L4 vs L7`** and **Scope `Global vs Regional`**) plus **API Governance** to tell them apart cleanly[^lb-tree]:
 
 | Service | Layer & Scope | What It Actually Does | When to Pick It in System Design |
 | --- | --- | --- | --- |
@@ -75,7 +76,11 @@ CUSTOMER VNET (10.0.0.0/16)                                PROVIDER VNET (Can AL
 Three properties make **Private Link** worth highlighting in any security-conscious system design:
 - **Overlapping CIDRs Work Cleanly**: Because Private Link performs NAT translation at the provider's **Private Link Service (`PLS`)** boundary, 500 enterprise customers can all use `10.0.0.0/16` internally and connect privately to your `10.0.0.0/16` regional stamp with zero IP conflicts.
 - **Strictly Unidirectional + Exfiltration-Resistant**: Connections can only be opened *from* the Private Endpoint *toward* the target service (your stamp can never initiate inbound connections back into the customer's network), and the Private Endpoint is bound to one approved resource instance rather than opening access to the entire service domain.
-- **Split-Horizon `privatelink.*` DNS Preserves TLS Certificates**: Clients still connect to the normal public hostname (such as `https://stmeridian.blob.core.windows.net`) so standard TLS certificate validation succeeds[^pl-dns]. Under the hood, public DNS aliases that name via a `CNAME` to `stmeridian.privatelink.blob.core.windows.net`. Inside the VNet, a linked **Azure Private DNS Zone** for `privatelink.blob.core.windows.net` resolves that name to the private NIC (`10.0.2.8`), while external callers get blocked when `publicNetworkAccess` is disabled[^pl-dns]. *(One operational nuance worth knowing: if a VNet links a `privatelink.*` Private DNS Zone without enabling internet fallback (`NxDomainRedirect`), lookups to a partner's *public* storage account that also happens to use Private Link elsewhere will miss the local private zone and fail with `NXDOMAIN`[^pl-dns].)*
+- **Split-Horizon `privatelink.*` DNS Preserves TLS Certificates**: Clients still connect to the normal public hostname (such as `https://stmeridian.blob.core.windows.net`) so standard TLS certificate validation succeeds[^pl-dns]. Under the hood, public DNS aliases that name via a `CNAME` to `stmeridian.privatelink.blob.core.windows.net`. Inside the VNet, a linked **Azure Private DNS Zone** for `privatelink.blob.core.windows.net` resolves that name to the private NIC (`10.0.2.8`), while external callers get blocked when `publicNetworkAccess` is disabled[^pl-dns].
+
+One DNS edge case comes up often in real deployments: suppose your VNet links a Private DNS Zone for `privatelink.blob.core.windows.net` (holding your own `stmeridian` record), and an application in your VNet tries to download a public file from an external partner's storage account (`stpartner.blob.core.windows.net`) that happens to use a Private Endpoint inside *the partner's* VNet.
+Because `stpartner` also redirects publicly via `CNAME` into `privatelink.blob.core.windows.net`, Azure DNS checks your local Private DNS Zone first, finds no `stpartner` record, and returns **`NXDOMAIN` (domain does not exist)** instead of querying public DNS.
+Enabling **`Fallback to Internet` (`NxDomainRedirect`)** on the Private DNS Zone's VNet link tells Azure DNS to fall back to public resolution whenever a `privatelink.*` name is absent from your local private zone[^pl-dns].
 
 ---
 
@@ -84,7 +89,7 @@ Three properties make **Private Link** worth highlighting in any security-consci
 Inbound traffic gets all the whiteboard attention, yet **outbound `SNAT` (Source Network Address Translation) exhaustion** is one of the most frequent causes of mysterious connection timeouts in Azure Kubernetes and App Service fleets[^nat-snat].
 
 Whenever private pods or VMs make outbound TCP connections to a public internet endpoint (such as a payment gateway, customer webhook receiver, or external API), Azure translates their private source IP onto a shared public egress IP.
-Every concurrent TCP connection to the **same external `(Destination IP, Destination Port)`** requires its own unique 16-bit source port (**`SNAT` port**) on that public egress IP[^nat-snat].
+Every concurrent TCP connection to the **same external `(Destination IP, Destination Port)`** requires its own unique 16-bit source port (**`SNAT` port**) on that public egress IP, and closed TCP ports remain held in a brief cooldown window (~60 seconds) before they can be safely reused toward that exact same destination[^nat-snat].
 
 Two mistakes combine to bring services down during traffic spikes:
 1. **Application Mistake (Socket Churn)**: Creating a fresh `HttpClient` or closing TCP sockets on every outbound webhook call instead of pooling persistent `HTTP/1.1` or `HTTP/2` connections burns one `SNAT` port per request and leaves closed ports tied up in cooldown timers.
@@ -92,7 +97,7 @@ Two mistakes combine to bring services down during traffic spikes:
 
 **The Dual Fix**:
 - Pool outbound `HttpClient` / SDK client instances as long-lived singletons so thousands of requests multiplex over a handful of warm sockets.
-- Attach an **Azure NAT Gateway** to outbound worker subnets[^nat-snat]. Instead of rigid per-VM slices, `NAT Gateway` shares a dynamic pool of **~64,000 `SNAT` ports per attached Public IP** (scaling up to 16 Public IPs, or ~1 million ports) on demand across whichever VM or pod in the subnet needs them right now[^nat-snat].
+- Attach an **Azure NAT Gateway** to outbound worker subnets[^nat-snat]. Because the 16-bit TCP port field provides roughly `64,000` usable ephemeral ports per Public IP (`64,512` in Azure), `NAT Gateway` pools all **`~64,000` `SNAT` ports per attached Public IP** (up to 16 Public IPs, or ~1 million ports) **dynamically on demand** across whichever VM or pod in the subnet needs them right now, rather than slicing tiny static quotas per node[^nat-snat].
 
 ---
 

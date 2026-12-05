@@ -3,7 +3,7 @@
 In almost every cloud system-design interview, you have to pick where your application code actually runs.
 Azure offers half a dozen overlapping compute services that can all run an HTTP API or a background worker, which makes compute selection an easy trap if you either default blindly to Kubernetes for a three-endpoint CRUD service or try to force a stateful, high-throughput streaming engine into serverless functions.
 
-At Principal scope, compute selection comes down to balancing **control over the underlying host and network** against **operational overhead, scaling latency, and cost model**.
+Compute selection comes down to balancing **control over the underlying host and network** against **operational overhead, scaling latency, and cost model**.
 This module compares Azure's primary compute runtimes side by side so you can pick the simplest option that satisfies your workload's constraints and explain why.
 
 ---
@@ -20,22 +20,22 @@ More Host & Network Control                                        Less Operatio
    images, raw NICs)           node pools, meshes)     + KEDA + Envoy)       web/API hosts)     short executions)
 ```
 
-Compare their architectural properties across the dimensions interviewers probe most often[^compute-tree]:
+Compare their architectural properties across the dimensions interviewers probe most often (`HPA` refers to Kubernetes's CPU/memory Horizontal Pod Autoscaler, and `KEDA` refers to Kubernetes Event-Driven Autoscaling based on external queue depth or stream lag)[^compute-tree]:
 
 | Dimension | VM Scale Sets (`VMSS`) | Azure Kubernetes Service (`AKS`) | Azure Container Apps (`ACA`) | Azure App Service | Azure Functions |
 | --- | --- | --- | --- | --- | --- |
 | **Unit of Deployment** | VM image / startup script | Pods, Deployments, Helm/YAML | Container image (revisions) | Code package or single container | Function triggers & bindings |
-| **Cluster / Host Ops Burden** | High (OS patching, image baking, agent health) | Moderate-High (K8s version upgrades, CNI, node pools, add-ons) | Low (Microsoft manages K8s, Envoy ingress, and KEDA) | Low (managed OS/runtime patching, deployment slots) | Lowest (pure trigger code on managed plans) |
+| **Cluster / Host Ops Burden** | High (OS patching, image baking, agent health) | Moderate-High (K8s version upgrades, cluster networking, node pools) | Low (Microsoft manages K8s, Envoy ingress, and KEDA) | Low (managed OS/runtime patching, deployment slots) | Lowest (pure trigger code on managed plans) |
 | **Scaling Triggers** | CPU, memory, schedule, custom metrics (minutes to boot VMs) | `HPA` + `KEDA` (pods in seconds; new nodes in ~1-3 min) | Built-in HTTP concurrency + `KEDA` queue/stream rules (`0..N`) | CPU, memory, HTTP queue length (warm VM instances) | Per-event / queue / stream automatic scale (`0..N`) |
 | **Scale-to-Zero & Cold Starts** | No (paying per provisioned VM) | No at node level (minimum system node pool always runs) | Optional (`minReplicas = 0` has cold start; `>= 1` stays warm) | No on standard/premium plans (always warm, predictable p99) | Yes on Consumption/Flex (`cold start` unless pre-warmed/Premium) |
-| **Networking & VNet Control** | Full NIC, custom routes, raw L4/kernel drivers | Full CNI control, network policies, service mesh, sidecars | VNet integration, internal/external Envoy ingress, Dapr | Regional VNet integration + Private Endpoints | VNet integration requires **Flex Consumption**, **Premium**, or **ACA/App Service** plan |
-| **Best Principal Fit** | Custom kernels, special hardware appliances, lift-and-shift | Large multi-service platforms, custom scheduling, GPU/node-SKU mix, cloud portability | Containerized microservices & queue workers **without** a platform team | Straightforward HTTP APIs, BFFs, and enterprise web apps | Bursty event glue, webhooks, timers, lightweight stream/queue tasks |
+| **Networking & VNet Control** | Full NIC, custom routes, raw L4/kernel drivers | Full cluster network control, network policies, service mesh, sidecars | VNet integration, internal/external Envoy ingress | Regional VNet integration + Private Endpoints | VNet integration requires **Flex Consumption**, **Premium**, or **ACA/App Service** plan |
+| **Best Fit** | Custom kernels, special hardware appliances, lift-and-shift | Large multi-service platforms, custom scheduling, GPU/node-SKU mix, cloud portability | Containerized microservices & queue workers **without** a platform team | Straightforward HTTP APIs, web backends, and enterprise portals | Bursty event glue, webhooks, timers, lightweight stream/queue tasks |
 
 ---
 
 ## 2. `AKS` vs `Azure Container Apps` (`ACA`): do you actually need Kubernetes?
 
-One of the best ways to demonstrate Principal judgment in an interview is resisting premature Kubernetes complexity while knowing exactly when `AKS` becomes justified[^aca-vs-aks].
+One of the best ways to demonstrate sound architectural judgment in an interview is resisting premature Kubernetes complexity while knowing exactly when `AKS` becomes justified[^aca-vs-aks].
 
 **Azure Container Apps (`ACA`)** is built directly on top of Azure-managed Kubernetes, `KEDA` (Kubernetes Event-Driven Autoscaling), and `Envoy`[^aca-vs-aks].
 If a team of ten engineers is building eight containerized microservices and background Service Bus consumers, `ACA` gives them container portability, blue/green traffic splitting across immutable revisions, VNet isolation, Managed Identity, and automatic queue-depth scaling without anyone spending 20% of their engineering capacity upgrading cluster control planes, debugging `CoreDNS` or CNI IP exhaustion, or maintaining `cert-manager` and ingress controllers.
@@ -49,8 +49,8 @@ Step up from `ACA` to **`AKS`** when your architecture hits concrete platform re
 ### Two `AKS` Sizing Traps Worth Remembering
 
 If you choose `AKS` in a system design, keep two operational details straight:
-- **Separate `System` and `User` Node Pools**: Kubernetes critical components (`CoreDNS`, `konnectivity`, metrics agents) belong on a dedicated `System` node pool tainted against application pods so a noisy application memory spike or fork bomb cannot starve cluster DNS and health probes.
-- **Two-Stage Autoscaling Latency (`Pod HPA/KEDA` vs `Cluster Autoscaler / Karpenter`)**: Scaling existing warm nodes from 10 pods to 40 pods takes seconds (just container image pull + process startup), **but once nodes fill up, provisioning a new Azure VM node and pulling a 2 GB container image takes 1 to 3 minutes**. Latency-sensitive production services keep headroom (`overprovisioning` pause pods or scheduled baseline minimums) rather than relying on cold VM scale-out during sharp traffic spikes.
+- **Separate `System` and `User` Node Pools**: Cluster-critical Kubernetes components (such as `CoreDNS`, cluster control-plane tunnels, and metrics agents) belong on a dedicated `System` node pool tainted against application pods so a noisy application memory spike cannot starve cluster DNS and health probes.
+- **Two-Stage Autoscaling Latency (Pod Scale vs Node Scale)**: Scheduling additional pods onto existing warm nodes takes seconds, **but once current VM nodes fill up, provisioning a new Azure VM node and pulling a multi-gigabyte container image takes 1 to 3 minutes**. Latency-sensitive production services keep spare warm node headroom rather than relying on cold VM scale-out during sharp traffic spikes.
 
 ---
 
@@ -60,18 +60,18 @@ Not every workload needs container orchestration at all.
 
 ### When `Azure App Service` Is the Right Call
 
-If you are designing a standard enterprise web portal, an internal admin API, or a Backend-for-Frontend (`BFF`) with steady traffic and a small team, **App Service** (Premium v3/v4 plans with Zone Redundancy enabled) remains one of the lowest-friction hosts on Azure[^compute-tree].
-You get built-in deployment slots (allowing zero-downtime warm-up and instant VIP swap back on regression), regional VNet integration for private database access, Private Endpoint support for inbound isolation, and always-warm worker processes with predictable tail latency.
+If you are designing a standard enterprise web portal, an internal admin API, or a frontend aggregation API with steady traffic and a small team, **App Service** (Premium v3/v4 plans with Zone Redundancy enabled) remains one of the lowest-friction hosts on Azure[^compute-tree].
+You get built-in deployment slots (allowing zero-downtime warm-up and instant virtual-IP swap back on regression), regional VNet integration for private database access, Private Endpoint support for inbound isolation, and always-warm worker processes with predictable tail latency.
 Its main limitation is coarse scaling granularity: you scale whole App Service Plan VM instances (typically in tens of seconds to a couple of minutes) rather than bin-packing dozens of tiny heterogeneous microservices onto shared nodes.
 
 ### Where `Azure Functions` Shines (and Where Candidates Misuse It)
 
-**Azure Functions** excels at discrete, bursty, event-driven glue: processing Blob-created notifications from Event Grid, running scheduled cleanup timers, handling partner webhooks, or coordinating lightweight multi-step workflows via **Durable Functions** (which checkpoints orchestrator replay state into Azure Storage or Netherite/MSSQL)[^compute-tree].
+**Azure Functions** excels at discrete, bursty, event-driven glue: processing Blob-created notifications from Event Grid, running scheduled cleanup timers, handling partner webhooks, or coordinating lightweight multi-step workflows via **Durable Functions** (an extension that checkpoints workflow state into durable backing storage between async steps)[^compute-tree].
 
 Be careful of three classic interview pitfalls when proposing Functions for core system paths:
 1. **Hosting Plan Dictates Cold Starts and VNet Access**: The legacy basic **Consumption** plan scales to zero cheaply, **but suffers cold-start latency spikes** on idle bursts and lacks full VNet isolation for calling Private Endpoint databases. For production enterprise workloads that require VNet integration and controlled cold starts, specify **Flex Consumption** (with always-ready instance baselines) or **Functions Premium**[^compute-tree].
-2. **Downstream Connection & Throttling Stampedes**: If a sudden burst spins up `400` Function instances in seconds and each instance opens a relational SQL connection pool instead of pooling through a proxy or singleton stateless client, the database rejects connections long before CPU saturates. Always pair bursty serverless consumers with queue buffering (`Service Bus` / `Event Hubs`) and bounded concurrency settings.
-3. **High-Volume Sustained Streaming Cost**: Running 24/7 sustained `500,000 events/sec` telemetry ingestion through serverless per-invocation billing and short execution timeouts is usually more expensive and harder to tune for p99 latency than long-lived stream processors on **`AKS`** or **`Container Apps`** where JIT-warmed memory caches (`DEK` keys, tenant rule snapshots, warm TCP pools) stay resident across millions of events.
+2. **Downstream Connection & Throttling Stampedes**: If a sudden burst spins up `400` Function instances in seconds and each instance opens its own relational SQL connection pool instead of routing through a connection proxy, the database rejects connections long before CPU saturates. Always pair bursty serverless consumers with queue buffering (`Service Bus` / `Event Hubs`) and bounded concurrency settings.
+3. **High-Volume Sustained Streaming Cost**: Running 24/7 sustained `500,000 events/sec` telemetry ingestion through serverless per-invocation billing and short execution timeouts is usually more expensive and harder to tune for p99 latency than long-lived stream processors on **`AKS`** or **`Container Apps`**, where warmed in-memory caches (tenant rule snapshots, encryption keys, and persistent TCP connection pools) stay resident across millions of events.
 
 ---
 

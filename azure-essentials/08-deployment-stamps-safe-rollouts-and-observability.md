@@ -1,6 +1,6 @@
 # 08: Deployment Stamps, Safe Rollouts, and Observability
 
-Designing clean steady-state architecture is only half of a Principal interview.
+Designing clean steady-state architecture is only half of a system-design interview.
 Senior interviewers (especially at Microsoft) almost always follow up on **day-two operations**:
 - *"What happens when you outgrow one Azure subscription's quotas or one cluster's blast radius?"*
 - *"How do you ship code and config changes without taking down all regions at once?"*
@@ -31,7 +31,7 @@ REGION: West Europe
 Highlighting three properties of Deployment Stamps shows mature operational thinking[^stamps-arch]:
 1. **Subscription-per-Stamp Quota Linearity**: Placing each stamp inside its own dedicated Azure Subscription gives every stamp an independent quota envelope (ARM read/write buckets, Key Vault regional transaction caps, VNet/IP limits) so scaling from `2,500` tenants to `50,000` tenants is simple horizontal stamp replication.
 2. **Bounded Blast Radius (`1 / N`)**: A bad Kubernetes upgrade, noisy-neighbor surge, or storage misconfiguration inside `stamp01` affects at most `1 / N` of regional tenants while `stamp02..stampN` run untouched.
-3. **Flexible Multi-Tenancy Tiers Using the Same Stamp Blueprint**: Most customers live on **Pooled Multi-Tenant Stamps** for cost efficiency, while ultra-regulated banking or government customers can pay for a **Dedicated Single-Tenant Stamp** (deployed from the exact same `Bicep` template either in a dedicated provider subscription or inside a customer-subscription **Managed Resource Group**).
+3. **Flexible Multi-Tenancy Tiers Using the Same Stamp Blueprint**: Most customers live on **Pooled Multi-Tenant Stamps** for cost efficiency, while ultra-regulated banking or government customers can pay for a **Dedicated Single-Tenant Stamp** deployed from the exact same `Bicep` template (either inside a dedicated provider subscription or inside a **Managed Resource Group**, a locked resource group hosted inside the customer's own Azure subscription for billing and audit custody).
 
 ---
 
@@ -58,7 +58,7 @@ Even three Availability Zones and multi-region failover will not save your servi
 Keep four `SDP` rules ready whenever an interviewer asks about release safety:
 1. **Config and Feature Flags Are Code**: Flipping a global flag in **Azure App Configuration** across all regions in one second is a global zero-bake deployment. Roll configuration changes, policy rules, and `Bicep` infrastructure updates through the **exact same progressive ring schedule** as application binaries.
 2. **Serialize Across Availability Zones and Failover Regions**: Inside a stamp, roll out one Availability Zone at a time (`AZ 1`, verify health, `AZ 2`, verify health, `AZ 3`). Across regions, separate primary and failover regions by at least `24 hours` so latent memory leaks or timer bugs trigger before reaching backup capacity[^waf-az].
-3. **Require Both Bake Time AND Minimum Traffic Volume**: A time-only gate ("wait 4 hours in Canary") promotes broken builds on quiet Sunday nights when Canary received zero calls on the broken endpoint. Promotion gates must check **elapsed time + minimum request count (backed by continuous synthetic canary transactions) + multi-window SLO error/latency burn rates**, automatically rolling back to the last-known-good immutable artifact on violation.
+3. **Require Both Bake Time AND Minimum Traffic Volume**: A time-only gate ("wait 4 hours in Canary") promotes broken builds on quiet Sunday nights when Canary received zero calls on the broken endpoint. Promotion gates must check **elapsed time + minimum request count (backed by continuous synthetic canary transactions) + multi-window Service Level Objective (`SLO`) error and latency burn rates**, automatically rolling back to the last-known-good immutable artifact on violation.
 4. **Cloud-Agnostic Endpoint Configuration**: Never hardcode public cloud suffixes like `.blob.core.windows.net`, `.vault.azure.net`, or `login.microsoftonline.com` inside application code. Inject full endpoint URLs and Entra authority hosts from deployment configuration so the exact same container image runs cleanly in `Azure Public`, `Azure US Government`, or isolated test environments.
 
 ---

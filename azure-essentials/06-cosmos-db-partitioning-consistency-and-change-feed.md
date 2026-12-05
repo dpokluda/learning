@@ -1,6 +1,6 @@
 # 06: Cosmos DB Partitioning, Consistency, and Change Feed
 
-**Azure Cosmos DB** (specifically the core NoSQL / document API) powers many of Microsoft's largest global services and comes up constantly in Principal interviews.
+**Azure Cosmos DB** (specifically the core NoSQL / document API) powers many of Microsoft's largest global services and comes up frequently in system-design interviews.
 Used for the right workload, it gives you horizontal write scaling, single-digit-millisecond point reads and writes, turnkey multi-region replication (including active-active multi-region writes), and five formally specified consistency models.
 Used like a traditional relational database without regard to partition keys or Request Units (`RUs`), it produces hot-partition `HTTP 429` throttling and runaway cloud bills.
 
@@ -12,7 +12,7 @@ This module explains when Cosmos DB is (and is not) the right choice, how **Logi
 
 ## 1. When to pick Cosmos DB (and when not to)
 
-Before diving into partitioning mechanics, show Principal restraint by stating clearly **why** a workload belongs in Cosmos DB rather than PostgreSQL or Azure SQL:
+Before diving into partitioning mechanics, state clearly **why** a workload belongs in Cosmos DB rather than PostgreSQL or Azure SQL:
 
 | Choose **Cosmos DB** When You Need... | Choose **Azure SQL / PostgreSQL** Instead When... |
 | --- | --- |
@@ -23,6 +23,8 @@ Before diving into partitioning mechanics, show Principal restraint by stating c
 ---
 
 ## 2. Logical vs Physical Partitions (and the `RU/s` dilution trap)
+
+Instead of provisioning VM cores and IOPS directly, Cosmos DB meters throughput in **Request Units per second (`RU/s`)**, a normalized currency combining CPU, memory, and I/O where **`1 RU`** is the cost to read a `1 KB` document directly by its key[^cosmos-cons].
 
 Every document in a Cosmos DB container is uniquely addressed by **`(PartitionKey, id)`**, and its `PartitionKey` value cannot be mutated in place.
 Under the hood, Cosmos DB maps your application's **Logical Partitions** onto internal **Physical Partitions** (each backed by a 4-replica storage set)[^cosmos-part]:
@@ -85,7 +87,7 @@ Cosmos DB's spectrum between `Strong` and `Eventual` is a favorite interview top
 | --- | --- | --- | --- |
 | **1. `Strong`** | Linearizable reads; writes commit synchronously across regions before acknowledging. | **`2x`** (quorum read) | Global CP coordination (quotas, unique leases) when you can afford cross-region write RTT (`20–150 ms`). *(Uses dynamic quorum on 3+ regions.)* |
 | **2. `Bounded Staleness`** | Reads lag writes by at most $K$ versions or $T$ seconds, in global write order. | **`2x`** (quorum read) | Single-writer global accounts needing strict global order and bounded cross-region `RPO` without synchronous write RTT. *(Throttles primary writes if replication lag exceeds $(K, T)$.)* |
-| **3. `Session` (Default)** | Within a client session (`x-ms-session-token`), guarantees **Read-Your-Writes**, monotonic reads, and monotonic writes. | **`1x`** (single replica meeting `LSN`) | **Default for >90% of apps.** *Stateless Web Tier Trap:* If User writes via API Pod A and immediately reads via API Pod B without round-tripping `x-ms-session-token` through the client/header, Pod B lacks the `LSN` token and can read stale data. |
+| **3. `Session` (Default)** | Within a client session (`x-ms-session-token`), guarantees **Read-Your-Writes**, monotonic reads, and monotonic writes. | **`1x`** (single replica meeting `LSN`) | **Default for >90% of apps.** The session token carries the partition's **Log Sequence Number (`LSN`)** from the client's last write; if a user writes via stateless API Pod A and immediately reads via API Pod B without round-tripping `x-ms-session-token`, Pod B lacks that `LSN` barrier and can read stale data. |
 | **4. `Consistent Prefix`** | Readers never see writes out of order (`if W1 -> W2, never see W2 without W1`), with no recency bound. | **`1x`** | Passive status feeds or timelines where causal order matters more than immediate freshness. |
 | **5. `Eventual`** | Any replica answers immediately with no ordering or recency barrier (`0.5x` on some relaxed paths / `1x` standard). | **`1x`** | Non-critical counters, telemetry aggregations, or background views. |
 

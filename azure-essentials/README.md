@@ -1,7 +1,8 @@
-# Azure for Principal Software Engineers: Supplemental Architecture Guide
+# Azure Architecture Essentials
 
-A concise, self-paced supplement for experienced engineers preparing for Staff and Principal Software Engineer interviews where Azure comes up in system design, architecture review, or operational discussions.
-Ten modules (nine focused chapters plus a consolidated reference) and a nine-section companion of active-recall prompts and realistic Principal design and troubleshooting scenarios with full model answers.
+A concise, self-paced guide to designing, operating, and troubleshooting cloud systems on Microsoft Azure.
+Written for Senior, Staff, and Principal software engineers preparing for system-design interviews, architecture reviews, or production Azure work.
+Ten modules (nine focused chapters plus a consolidated reference) and a nine-section companion of active-recall prompts and realistic design and troubleshooting scenarios with full model answers.
 
 **Start reading:** [`00-START-HERE.md`](./00-START-HERE.md) · **Setup note:** [`SETUP.md`](./SETUP.md)
 
@@ -17,7 +18,7 @@ Concepts are presented through connected prose, ASCII architecture diagrams, and
 
 ## What you will be able to do
 
-By the end of this supplement you should be able to map any Principal system-design prompt onto concrete Azure building blocks and defend why each choice fits better than its alternatives.
+By the end of this guide you should be able to map system-design requirements onto concrete Azure building blocks and defend why each choice fits better than its alternatives.
 Specifically, you will be able to design zone-redundant (`RPO = 0`) intra-region services and explicit cross-region disaster recovery (`RPO > 0`) without assuming legacy region pairs; structure subscriptions as quota and blast-radius boundaries while keeping ARM off runtime hot paths; select the right compute runtime across `AKS`, `Container Apps`, `App Service`, and `Functions`; expose multi-tenant services privately with `Private Link` while avoiding DNS and `SNAT` pitfalls; design secretless authentication with Entra Managed Identities and keep `Key Vault` off high-throughput paths with envelope encryption; choose deliberately among `ZRS` Blob Storage, `Azure SQL` / `PostgreSQL` (including Hyperscale), `Managed Redis`, and `Cosmos DB`; avoid hot-partition throttling and `Session` consistency traps in `Cosmos DB`; match streaming logs, transactional workflows, and reactive notifications to `Event Hubs`, `Service Bus`, and `Event Grid`; roll changes out safely across cellular `Deployment Stamps` and progressive rings; and explain how you triage incidents using OpenTelemetry, `Azure Monitor`, and `KQL`.
 
 ## Prerequisites
@@ -58,7 +59,7 @@ If you read the chapters as a refresher without writing out the exercises, expec
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
 | 08 | [Deployment stamps, safe rollouts, and observability](./08-deployment-stamps-safe-rollouts-and-observability.md) | Subscription-isolated `Deployment Stamps`, progressive `SDP` rings and health gates, cloud-agnostic config, SDK client hygiene, and `KQL` triage | 1.25 h |
-| 09 | [Capstone: end-to-end Azure system design](./09-capstone-end-to-end-azure-system-design.md) | Complete Principal interview walkthrough of a multi-region enterprise SaaS platform on Azure, with explicit tradeoff defenses | 1.25 h |
+| 09 | [Capstone: end-to-end Azure system design](./09-capstone-end-to-end-azure-system-design.md) | End-to-end architecture walkthrough of a multi-region enterprise SaaS platform on Azure, with explicit tradeoff defenses | 1.25 h |
 
 **Part III subtotal: 2.5 hours.**
 
@@ -74,7 +75,7 @@ If you read the chapters as a refresher without writing out the exercises, expec
 
 Every chapter (`01` through `09`) has a matching section in [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md) and full worked answers in [`exercises/ANSWER-BOOK.md`](./exercises/ANSWER-BOOK.md):
 - **Part A (Active Recall)**: Five concise questions to test whether you can explain the core Azure tradeoffs and failure boundaries from memory.
-- **Part B (Principal Design & Troubleshooting Scenarios)**: Two realistic interview scenarios asking you to choose an Azure architecture under constraints or diagnose a production bottleneck.
+- **Part B (Design & Troubleshooting Scenarios)**: Two realistic scenarios asking you to choose an Azure architecture under constraints or diagnose a production bottleneck.
 
 Read [`exercises/00-HOW-TO-USE.md`](./exercises/00-HOW-TO-USE.md) for the recommended practice workflow.
 

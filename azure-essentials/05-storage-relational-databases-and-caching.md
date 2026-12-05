@@ -9,13 +9,14 @@ Knowing how Azure's object storage redundancy modes, managed SQL/PostgreSQL tier
 
 ---
 
-## 1. Azure Blob Storage and `ADLS Gen2`
+## 1. Azure Blob Storage and Data Lake Storage (`ADLS Gen2`)
 
-Inside its primary region, **Azure Storage** is a **strongly consistent (`CP`)** object store: as soon as a write or delete returns `HTTP 200 / 201`, every subsequent read in the primary region immediately sees the new state[^storage-red].
+Inside its primary region, **Azure Blob Storage** (and **Azure Data Lake Storage Gen2**, or **`ADLS Gen2`**, which layers a hierarchical directory namespace onto Blob Storage) is a **strongly consistent (`CP`)** object store: as soon as a write or delete returns `HTTP 200 / 201`, every subsequent read in the primary region immediately sees the new state[^storage-red].
 
 ### Redundancy Modes: Why `ZRS` Beats Plain `GRS` for Datacenter Outages
 
-The most common interview misconception about Azure Storage is assuming `GRS` (Geo-Redundant Storage) is strictly "safer" than `ZRS` (Zone-Redundant Storage)[^storage-red]:
+Azure Storage offers four core redundancy modes: **Locally Redundant (`LRS`)**, **Zone-Redundant (`ZRS`)**, **Geo-Redundant (`GRS`)**, and **Geo-Zone-Redundant (`GZRS`)**, plus **Read-Access (`RA-GRS` / `RA-GZRS`)** variants that expose a read-only `-secondary` endpoint in the backup region[^storage-red].
+A common interview misconception is assuming `GRS` is strictly safer than `ZRS`[^storage-red]:
 
 | Redundancy Tier | Primary Region Quorum | Cross-Region Copy | Survives Single-AZ Loss with `RPO = 0`? | Unplanned Regional Failover `RPO` |
 | --- | --- | --- | --- | --- |
@@ -34,7 +35,7 @@ Look at why **`ZRS`** (or **`GZRS`** when paired-region geo-backup is available 
 Three built-in Blob Storage primitives solve distributed coordination problems cleanly without extra infrastructure[^put-block-list]:
 1. **Two-Phase Atomic Uploads (`Stage Block` + `Commit Block List`)**: Workers upload multi-megabyte or multi-gigabyte chunks in parallel as uncommitted blocks that remain **invisible to readers** until a single final `Commit Block List` call atomically swaps the blob version[^put-block-list]. Readers never see half-written files.
 2. **Optimistic Concurrency (`ETag`) and Bounded Blob Leases**: Passing `If-Match: <etag>` turns blob updates into atomic Compare-And-Swap (`HTTP 412 Precondition Failed` on concurrent modification), `If-None-Match: "*"` enforces create-once idempotency, and **Blob Leases (`15 to 60 seconds`)** provide lightweight bounded exclusive locks.
-3. **`User Delegation SAS` (Secretless Valet Key)**: When clients need to upload or download large files directly against Blob Storage without proxying gigabytes through your API servers, mint a short-lived, single-blob **User Delegation SAS** URL signed via your service's Entra Managed Identity (with shared Storage Account Keys disabled via `allowSharedKeyAccess: false`)[^put-block-list].
+3. **`User Delegation SAS` (Secretless Valet Key)**: When clients need to upload or download large files directly against Blob Storage without proxying gigabytes through your API servers, Azure uses time-limited signed capability URLs called **Shared Access Signatures (`SAS`)**. Rather than signing URLs with a static Storage Account Master Key (which hardened environments disable via `allowSharedKeyAccess: false`), mint a short-lived, single-blob **User Delegation SAS** signed using temporary credentials issued to your service's Entra Managed Identity[^put-block-list].
 
 ---
 
@@ -73,7 +74,7 @@ Compare when each relational option fits best:
 
 **The #1 Relational Outage Pattern in Cloud Designs (`Connection Exhaustion`)**:
 Relational engines allocate memory per active backend connection and degrade sharply past a few hundred to a few thousand concurrent connections.
-Whenever hundreds of microservice pods or bursty serverless functions talk to PostgreSQL or SQL, require **connection pooling** (such as enabling the built-in **`PgBouncer`** proxy on PostgreSQL Flexible Server) and route read-heavy dashboards/reports to asynchronous **Read Replicas**.
+Whenever hundreds of microservice pods or bursty serverless functions talk to PostgreSQL or SQL, require **connection pooling** (such as enabling the built-in **`PgBouncer`** proxy on PostgreSQL Flexible Server to multiplex thousands of client sockets onto a small pool of database connections) and route read-heavy dashboards or reports to asynchronous **Read Replicas**.
 
 ---
 

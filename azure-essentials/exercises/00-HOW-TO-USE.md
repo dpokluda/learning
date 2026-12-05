@@ -1,14 +1,14 @@
 # Exercise Companion: How To Use It
 
 This folder is the **interview-readiness companion** to the nine narrative modules in [`../00-START-HERE.md`](../00-START-HERE.md).
-Reading a comparison table builds passive recognition; articulating *why* one Azure service or configuration beats its alternatives without looking at the page is what prepares you for live Principal system-design and architecture-review loops.
+Reading a comparison table builds passive recognition; articulating *why* one Azure service or configuration beats its alternatives without looking at the page is what prepares you for live system-design and architecture-review loops.
 
 ## Contents of `exercises/`
 
 | Path | What it is |
 | --- | --- |
 | [`00-HOW-TO-USE.md`](./00-HOW-TO-USE.md) | This guide: how to practice each section in 15 to 20 minutes per module. |
-| [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) | Nine exercise sections (`Section 01` through `Section 09`). Each section has **Part A (Active Recall)** of five concise conceptual questions and **Part B (Principal Design & Troubleshooting Scenarios)** presenting two realistic interview prompts. |
+| [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) | Nine exercise sections (`Section 01` through `Section 09`). Each section has **Part A (Active Recall)** of five concise conceptual questions and **Part B (Design & Troubleshooting Scenarios)** presenting two realistic interview prompts. |
 | [`ANSWER-BOOK.md`](./ANSWER-BOOK.md) | Complete model answers for all `45` Part A recall prompts and all `18` Part B interview scenarios, calling out both the recommended architecture and the tradeoffs worth naming out loud. |
 
 ## How the exercises are structured

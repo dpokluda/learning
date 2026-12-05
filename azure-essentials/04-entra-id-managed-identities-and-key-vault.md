@@ -1,6 +1,6 @@
 # 04: Entra ID, Managed Identities, and Key Vault
 
-Security and identity come up in almost every Principal system-design discussion, especially at Microsoft.
+Security and identity come up in almost every cloud system-design discussion, especially at Microsoft.
 Storing connection strings, storage account keys, or client secrets in configuration files is widely treated as a design flaw because static secrets inevitably leak or cause outages when they expire.
 At the same time, naive adoption of cloud identity and key-management services introduces its own reliability hazards: per-request token calls that trigger rate limits, credential chains that behave differently on developer laptops than in production, and request paths that treat hardware-backed key vaults like low-latency caches.
 
@@ -49,7 +49,7 @@ To let Azure compute access Storage, Cosmos DB, SQL, Service Bus, or Key Vault w
 | **When to Pick It** | Simple single-resource workloads with isolated permissions. | **Production default for stamp services**: grant RBAC once to the `UAMI` in IaC, then replace or scale compute freely without re-propagating permissions. |
 
 How the running process obtains its Entra token depends on the compute host[^entra-mi]:
-- **On VMs, App Service, Functions, and Container Apps (`IMDS`)**: The SDK calls a local non-routable host endpoint (`169.254.169.254` on VMs, or a local environment endpoint on PaaS hosts). The Azure host agent attests which workload is calling and returns a signed Entra JWT.
+- **On VMs, App Service, Functions, and Container Apps (Instance Metadata Service, `IMDS`)**: The SDK calls a local non-routable host endpoint (`169.254.169.254` on VMs, or a local environment endpoint on PaaS hosts). The Azure host agent attests which workload is calling and returns a signed Entra JWT.
 - **On AKS (`Workload Identity Federation`)**: You do *not* want fifty different microservice pods on the same Kubernetes worker node sharing the underlying VM's `IMDS` identity. Instead, Kubernetes mounts a short-lived projected ServiceAccount OIDC token into the pod, and the Azure Identity SDK exchanges that OIDC token directly with Entra ID for a pod-specific `UAMI` access token.
 
 ### Three Production Identity Rules That Prevent Outages
@@ -59,8 +59,8 @@ How the running process obtains its Entra token depends on the compute host[^ent
    In production, Microsoft recommends instantiating **`ManagedIdentityCredential`** or **`WorkloadIdentityCredential`** explicitly (or constraining the credential via environment config)[^az-id-bp].
    Why? First, it eliminates non-deterministic fallback if someone left a CLI session on a host. Second, standalone `ManagedIdentityCredential` enables resilient retry backoff against transient host blips rather than fast-failing the probe chain[^az-id-bp].
 2. **Register Credentials and SDK Clients as Singletons**:
-   The in-memory token cache lives inside the credential object[^az-id-bp].
-   Creating a new credential instance on every incoming HTTP request bypasses the cache, hammering `IMDS` and Entra ID thousands of times per second until your service fails with `HTTP 429` throttling.
+   The in-memory token cache (managed under the hood by the Microsoft Authentication Library, **`MSAL`**) lives inside the credential instance[^az-id-bp].
+   Creating a new credential instance on every incoming HTTP request bypasses that cache, hammering `IMDS` and Entra ID thousands of times per second until your service fails with `HTTP 429` throttling.
 3. **Proactive Background Renewal (`RefreshOn`) Preserves Static Stability**:
    Managed identity tokens typically live for several hours (`ExpiresOn`) and expose an earlier **`RefreshOn`** timestamp well before expiration[^az-id-bp].
    Refreshing tokens asynchronously in the background at `RefreshOn` while continuing to serve the still-valid cached token means **your running Data Plane survives a 30-minute Entra ID or `IMDS` outage with zero failed customer requests**.
