@@ -1,37 +1,24 @@
 # Exercise Companion: How To Use It
 
-This folder is the **active-recall and hands-on verification** companion to the eleven narrative modules in [`../00-START-HERE.md`](../00-START-HERE.md).
-Reading a chapter builds recognition; answering the recall prompts with the module closed and implementing the Azure protocol or quota invariant from scratch in C# builds durable Principal judgment.
+This folder is the **interview-readiness companion** to the nine narrative modules in [`../00-START-HERE.md`](../00-START-HERE.md).
+Reading a comparison table builds passive recognition; articulating *why* one Azure service or configuration beats its alternatives without looking at the page is what prepares you for live Principal system-design and architecture-review loops.
 
 ## Contents of `exercises/`
 
 | Path | What it is |
 | --- | --- |
-| [`00-HOW-TO-USE.md`](./00-HOW-TO-USE.md) | This guide: the four-step study loop, offline MSTest setup, and how to practice from blank starter stubs. |
-| [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) | Eleven exercise chapters (`Section 01` through `Section 11`). Each section has **Part A (Active Recall Questionnaire)** of six architectural questions and **Part B (Hands-On C# Coding Drill)** stating the target invariant in prose followed by a compilable starter stub. |
-| [`ANSWER-BOOK.md`](./ANSWER-BOOK.md) | Complete worked explanations for all `66` Part A recall prompts and self-contained, compile-verified C# solutions for all `11` Part B drills (including why plausible wrong approaches fail). |
-| [`AzurePrincipalDrills/`](./AzurePrincipalDrills/) | The runnable offline `.NET 10` (`MSTest 4.0.2`) verification project containing `Chapter01.cs` through `Chapter11.cs` (`22` classical state-based unit tests, zero mocking frameworks, zero warnings under `TreatWarningsAsErrors`). |
+| [`00-HOW-TO-USE.md`](./00-HOW-TO-USE.md) | This guide: how to practice each section in 15 to 20 minutes per module. |
+| [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) | Nine exercise sections (`Section 01` through `Section 09`). Each section has **Part A (Active Recall)** of five concise conceptual questions and **Part B (Principal Design & Troubleshooting Scenarios)** presenting two realistic interview prompts. |
+| [`ANSWER-BOOK.md`](./ANSWER-BOOK.md) | Complete model answers for all `45` Part A recall prompts and all `18` Part B interview scenarios, calling out both the recommended architecture and the tradeoffs worth naming out loud. |
 
-## Why these exercises run offline (`offline with a test framework` tier)
+## How the exercises are structured
 
-Every Part B exercise models the **core Azure fabric contract or failure mode** in memory using standard `.NET` Base Class Library types and MSTest:
-- Parsing nested child and extension ARM Resource IDs and enforcing ARM's `250/25` read and `200/10` write regional token buckets plus the $15\times$ subscription-wide cap (`Chapter01`).
-- Enforcing declarative `PUT` goal-state idempotency, `409 Conflict` active-LRO guards, `412` `If-Match` `ETag` preconditions, `Azure-AsyncOperation` status transitions, and `204` idempotent `DELETE` (`Chapter02`).
-- Coalescing cold-start token acquisitions and refreshing tokens proactively at `AccessToken.RefreshOn` to survive `IMDS` outages without failing Data Plane requests, plus blocking Confused Deputy audience replay (`Chapter03`).
-- Enforcing Key Vault's 10-second weighted HSM budget (`RSA-4096 HSM` costing $8\times$ `RSA-2048 HSM`) and wrapping/unwrapping cached `AES-256-GCM` `DEK`s against versionless autorotating `CMK` URIs (`Chapter04`).
-- Reproducing the `privatelink.*` split-horizon `NXDOMAIN` failure on peer resources and fixing it with `FallbackToInternet`, plus modeling `NAT Gateway` destination-scoped SNAT port reuse and `65s` `TCP FIN` cooldown (`Chapter05`).
-- Staging uncommitted Block Blob segments invisibly until atomic `CommitBlockList` with `ETag` and `15-60s` Blob Lease checks (`Chapter06`).
-- Modeling Cosmos DB physical partition splits (`50 GB / 10K RU`), permanent `RU/s` dilution (`ContainerRU / P`), and `x-ms-session-token` `LSN` routing (`Chapter07`).
-- Enforcing Service Bus `Peek-Lock`, `MessageId` duplicate detection, `$DeadLetterQueue` isolation, and per-tenant `SessionId` FIFO Sequential Convoys alongside Event Hubs `OwnerLevel` epoch fencing (`Chapter08`).
-- Enforcing `SDP` dual bake-time + sample-volume + SLO burn promotion gates and resolving Sovereign Cloud endpoints dynamically (`Chapter09`).
-- Honoring server `Retry-After` headers while refusing unsafe retries on timed-out non-idempotent mutations in `Azure.Core`-style pipelines, plus pruning Kusto extents by `datetime` and term index before JSON parsing (`Chapter10`).
-- Composing sovereign stamp routing, async ARM RP provisioning, statically stable Data Plane evaluation during a Control Plane blackout, `CMK` `DEK` caching, and `SDP` ring gates in the **`Microsoft.Meridian` Capstone** (`Chapter11`).
+Each section pairs rapid conceptual recall with realistic interview problem-solving across two core skills:
+1. **Deliberate Service Selection & Tradeoffs**: Given throughput, latency, networking, consistency, and team-size constraints, can you pick the right Azure building blocks (`ACA` vs `AKS` vs `Functions`, `ZRS` vs `GRS`, `PostgreSQL` vs `Cosmos DB`, `Event Hubs` vs `Service Bus`) and explain when you would switch?
+2. **Operational & Failure-Mode Diagnosis**: When presented with a realistic cloud bottleneck (outbound `SNAT` timeouts on one node, Cosmos DB `429`s at `15%` utilization, duplicate Service Bus job executions, or a weekend canary promotion that broke Monday traffic), can you pinpoint the mechanism and propose a clean fix?
 
-Because MSTest is restored via NuGet, run `dotnet test` **once while online** (`~0.5 seconds` restore) to warm your local NuGet cache; every run afterward works completely offline (`dotnet test --no-restore`).
+## The three-step practice loop (15–20 minutes per module)
 
-## The four-step study loop
-
-1. **Answer Part A in writing with the module closed**: Open [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) and write out concise answers to all six questions from memory.
-2. **Implement Part B from the starter stub**: Create a scratch MSTest project (`dotnet new mstest -o MyAzureDrills`) or replace the body of `AzurePrincipalDrills/ChapterNN.cs` with the starter stub from [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md), and implement the mechanism until `dotnet test --no-restore --filter ClassName~ChapterNN` passes.
-3. **Compare against [`ANSWER-BOOK.md`](./ANSWER-BOOK.md)**: Check both your Part A reasoning and your edge-case handling against the worked solutions.
-4. **Revisit the cited module section if anything felt shaky** before advancing to the next chapter.
+1. **Close the chapter and answer Part A out loud or in bullet notes**: Open [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) to the matching section. Keep each answer to two or three direct sentences, just as you would speak in an interview.
+2. **Sketch and defend both Part B scenarios**: For Scenario 1 (Architecture Choice), list the chosen Azure services, one key configuration guardrail, and the main tradeoff you are accepting. For Scenario 2 (Production Diagnosis), name the root cause, the immediate mitigation, and the structural fix.
+3. **Compare with [`ANSWER-BOOK.md`](./ANSWER-BOOK.md)**: Check whether you caught the subtle traps (such as unpaired Azure regions, `R_total / P` partition dilution, or `Session` token propagation across stateless pods) before moving to the next module.

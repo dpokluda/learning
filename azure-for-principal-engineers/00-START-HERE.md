@@ -1,90 +1,77 @@
 # 00: Start Here
 
-When engineers join or interview at Principal scope on Azure teams, they quickly discover a sharp divide between *using* Azure as a small application consumer and *building* multi-tenant cloud services as part of the Azure ecosystem.
-A consumer tutorial shows you how to create one Cosmos DB container in the portal and read a JSON document with `DefaultAzureCredential`.
-At Principal scale, that tutorial leaves out every mechanism that determines whether your service survives production load.
-It does not explain why creating resources synchronously on an HTTP thread violates the Azure Resource Manager (`ARM`) contract, why a forgotten `az login` session or a transient `IMDS` blip behaves differently under `DefaultAzureCredential` than under `ManagedIdentityCredential`, why `RSA-4096` HSM operations consume eight times the Key Vault throttling quota of `RSA-2048` operations, why linking a Private DNS Zone silently blackholes public endpoints in the same DNS suffix, or why provisioning `50,000 RU/s` on a Cosmos DB container still throttles a single hot tenant at `10,000 RU/s` (or `5,000 RU/s` after physical splits).
+Strong Principal Software Engineer interviews focus first on distributed-systems fundamentals: data modeling, partitioning, consistency, failure isolation, capacity math, and operational simplicity.
+When a design or architecture review is grounded on Azure, cloud fluency matters where those fundamentals meet real platform behavior.
 
-The organizing idea of this crash course is straightforward: **every Azure service is a distributed system whose public API exposes concrete control-plane, data-plane, partitioning, and throttling invariants**.
-Once you understand how ARM, Entra ID, Private Link, Azure Storage, Cosmos DB, Azure Messaging, and Safe Deployment Stamps actually work underneath their SDK wrappers, Azure stops feeling like a sprawl of unrelated product names and starts reading like a coherent systems architecture.
+When you place a box for compute, ingress, storage, or messaging and name an Azure service, an experienced interviewer will naturally ask why that service fits better than its alternatives and how it behaves when a zone fails, a partition runs hot, or a downstream dependency throttles.
+Assuming `GRS` storage survives a single-datacenter outage without data loss, picking `Event Hubs` when a workflow needs per-message dead-lettering in `Service Bus`, putting `Key Vault` directly on a 50,000 RPS request path, or overlooking how `Cosmos DB` divides provisioned `RU/s` across physical partitions creates avoidable design risks.
+Explaining those exact mechanisms and tradeoffs clearly builds immediate confidence.
 
-## Who this book assumes you are
+## How this guide pairs with `principal-software-engineer`
 
-You are an experienced senior, Staff, or Principal software engineer comfortable with distributed systems fundamentals (quorums, leases, idempotency, caching, partitioning, and tail latency, as covered in [`../principal-software-engineer/`](../principal-software-engineer/)) and fluent in C#.
-You want a dense, mechanically accurate mental model of Azure from a service-builder's perspective rather than marketing overviews.
+This book is designed to be read either standalone or alongside [`../principal-software-engineer/`](../principal-software-engineer/):
+- **[`principal-software-engineer`](../principal-software-engineer/)**: Develops vendor-neutral distributed-systems theory from first principles (quorums, leases, B+Trees vs LSM-Trees, consistent hashing, envelope encryption, cellular control/data plane separation, and SLO burn rates).
+- **`azure-for-principal-engineers`**: Maps those architectural patterns onto **Azure's core building blocks** so you can design, review, and troubleshoot cloud systems fluently on Azure.
 
-## How the book is arranged
+Every chapter relies on connected prose, ASCII architecture diagrams, and side-by-side comparison matrices focused on architectural decisions and production failure modes.
 
-Read the three parts in order if you want the complete architectural progression: Part I builds the **Control Plane, Resource Provider, Identity, and Cryptographic** foundation; Part II builds the **Networking, Storage, Cosmos DB, and Messaging Data Plane**; and Part III covers **Safe Deployment Stamps, Sovereign Clouds, `Azure.Core` / `KQL` Operations, and the End-to-End Capstone**.
+## How the modules are organized
 
-The time estimates below assume active reading, studying the inline HTTP payloads and C# implementations, and completing the matching questionnaire and coding drill in [`exercises/`](./exercises/00-HOW-TO-USE.md).
-Halve the numbers if you read the prose without doing the exercises.
+The nine teaching modules follow the order in which decisions typically arise during a 45-to-60-minute system-design interview: regional topology first, then compute and network ingress, identity and key custody, stateful storage and databases, asynchronous messaging, safe deployment operations, and finally a complete end-to-end synthesis.
 
-### Part I: Control Plane, Resource Providers, and Zero-Secret Identity
+### Part I: Cloud Foundations, Compute, Networking, and Identity
 
-| # | Module | Core focus | Time |
+| # | Module | What it clarifies for interviews | Time |
 | --- | --- | --- | --- |
-| [01](./01-azure-fabric-hierarchy-and-arm-architecture.md) | Azure fabric hierarchy and ARM architecture | Regions, Availability Zones, paired vs unpaired regions, ARM IDs, sync pipeline, and regional token-bucket throttling | 2.5 h |
-| [02](./02-building-resource-providers-and-async-lro-contracts.md) | Building Resource Providers and async LRO contracts | Idempotent `PUT` vs `PATCH`, `ETag` concurrency, `provisioningState`, and `Azure-AsyncOperation` vs `Location` polling | 2.25 h |
-| [03](./03-entra-id-managed-identities-and-zero-secret-auth.md) | Entra ID, Managed Identities, and zero-secret auth | App objects vs service principals, `IMDS` & OIDC federation, `Azure.Identity` caching/retries, `OBO`, and `MRG` delegation | 2.5 h |
-| [04](./04-key-vault-managed-hsm-and-cryptography-at-scale.md) | Key Vault, Managed HSM, and cryptography at scale | Vault vs Managed HSM weighted 10s throttling limits, local `AES-GCM` envelope encryption, `CMK`, and dual-slot rotation | 1.75 h |
+| [01](./01-azure-hierarchy-regions-and-arm-fundamentals.md) | Azure hierarchy, regions, and ARM fundamentals | Availability Zones (`RPO = 0`), unpaired regions, Subscriptions as scale units, and keeping ARM off data-plane paths | 1.0 h |
+| [02](./02-compute-hosting-and-execution-models.md) | Compute hosting and execution models | When to pick `AKS` vs `Container Apps` vs `App Service` vs `Functions` vs `VMSS` | 1.25 h |
+| [03](./03-networking-ingress-and-private-connectivity.md) | Networking, ingress, and private connectivity | `Front Door` vs `App Gateway` vs `APIM` vs `Load Balancer`; `Private Link` DNS; `SNAT` exhaustion & `NAT Gateway` | 1.25 h |
+| [04](./04-entra-id-managed-identities-and-key-vault.md) | Entra ID, Managed Identities, and Key Vault | App vs Service Principal, `actions` vs `dataActions`, Managed Identity & Workload Identity, and `Key Vault` envelope encryption | 1.25 h |
 
-**Part I subtotal: 9.0 hours.**
+**Part I subtotal: 4.75 hours.**
 
-### Part II: Cloud Networking and Stateful Data Planes
+### Part II: Stateful Data Stores and Asynchronous Messaging
 
-| # | Module | Core focus | Time |
+| # | Module | What it clarifies for interviews | Time |
 | --- | --- | --- | --- |
-| [05](./05-vnets-private-link-snat-and-front-door-networking.md) | VNets, Private Link, SNAT, and Front Door networking | Private Endpoint + Private Link Service, `privatelink.*` DNS zones & `NXDOMAIN` fallback, `SNAT` exhaustion & NAT Gateway, Front Door | 2.5 h |
-| [06](./06-azure-storage-architecture-and-consistency-physics.md) | Azure Storage architecture and consistency physics | `LRS/ZRS/GRS/GZRS` durability vs `RPO`, `Put Block` + `Put Block List`, `ETag` optimistic concurrency, Blob Leases, User Delegation SAS | 2.0 h |
-| [07](./07-cosmos-db-partitioning-ru-economics-and-change-feed.md) | Cosmos DB partitioning, RU economics, and Change Feed | `20 GB` logical vs `50 GB / 10K RU` physical partitions, Hierarchical Partition Keys, 5 consistency levels, Session tokens, Change Feed | 2.75 h |
-| [08](./08-messaging-fabric-event-hubs-service-bus-and-event-grid.md) | Messaging fabric: Event Hubs, Service Bus, and Event Grid | Partitioned streaming (`Event Hubs`) vs transactional `Peek-Lock` & FIFO sessions (`Service Bus`) vs reactive events (`Event Grid`) | 2.5 h |
+| [05](./05-storage-relational-databases-and-caching.md) | Blob Storage, relational databases, and caching | `ZRS` vs `GRS`/`GZRS`, atomic block commits & User Delegation SAS, `Azure SQL` / `PostgreSQL` (including Hyperscale), and `Managed Redis` | 1.25 h |
+| [06](./06-cosmos-db-partitioning-consistency-and-change-feed.md) | Cosmos DB partitioning, consistency, and Change Feed | Logical vs physical partitions (`RU` split dilution), Hierarchical Partition Keys, 5 consistency levels, and Change Feed | 1.5 h |
+| [07](./07-messaging-event-hubs-service-bus-and-event-grid.md) | Messaging: Event Hubs, Service Bus, and Event Grid | Streaming logs (`Event Hubs`) vs transactional `Peek-Lock` & FIFO sessions (`Service Bus`) vs reactive events (`Event Grid`) | 1.25 h |
 
-**Part II subtotal: 9.75 hours.**
+**Part II subtotal: 4.0 hours.**
 
-### Part III: Production Operations, Safe Deployment, and Capstone
+### Part III: Production Operations, Safe Rollouts, and End-to-End Design
 
-| # | Module | Core focus | Time |
+| # | Module | What it clarifies for interviews | Time |
 | --- | --- | --- | --- |
-| [09](./09-safe-deployment-practices-stamps-and-sovereign-clouds.md) | Safe Deployment Practices, stamps, and sovereign clouds | Cellular deployment stamps, ring progression & bake gates, AZ/region blast radius, and sovereign-cloud endpoint configuration | 2.25 h |
-| [10](./10-azure-sdk-for-net-resiliency-and-kql-observability.md) | Azure SDK for .NET resiliency and KQL observability | `Azure.Core` singleton client pipelines, retries, `W3C TraceContext`, and shard-pruned Kusto Query Language (`KQL`) triage | 2.25 h |
-| [11](./11-capstone-designing-meridian-on-azure.md) | Capstone: designing `Microsoft.Meridian` end to end | Complete Principal design of an Azure-native multi-tenant RP and cellular data plane, with trade-off defense matrix | 2.25 h |
+| [08](./08-deployment-stamps-safe-rollouts-and-observability.md) | Deployment stamps, safe rollouts, and observability | Cellular `Deployment Stamps`, progressive `SDP` rings & health gates, cloud-agnostic config, SDK client hygiene, and `KQL` triage | 1.25 h |
+| [09](./09-capstone-end-to-end-azure-system-design.md) | Capstone: end-to-end Azure system design | Full multi-region SaaS design walkthrough (`Meridian`) combining compute, ingress, data, messaging, stamps, and tradeoff defenses | 1.25 h |
 
-**Part III subtotal: 6.75 hours.**
+**Part III subtotal: 2.5 hours.**
 
 ### Reference
 
-| # | Module | Core focus | Time |
+| # | Module | What it clarifies for interviews | Time |
 | --- | --- | --- | --- |
-| [12](./12-reference.md) | Reference: Azure limits, contracts, KQL, and bibliography | Consolidated service quotas, HTTP header cheat sheets, `Azure.Core` & KQL idioms, debugging playbook, and bibliography | N/A |
+| [10](./10-reference.md) | Reference: service matrices, limits, failure modes, and links | Quick-scan decision tables, rough capacity numbers worth knowing, and top production failure modes | N/A |
 
-**Total: 25.5 hours (roughly 25 to 27 hours of active study).**
+**Total: 11.25 hours with exercises (~6 hours reading only).**
 
-## If you only have thirty minutes
+## If you only have 30 minutes before an interview
 
-If you have half an hour before an Azure architecture review or Principal interview and need the sharpest mental anchors immediately:
-1. Read the `## Before you move on` recaps at the end of [Module 02 (RP & Async LRO Contracts)](./02-building-resource-providers-and-async-lro-contracts.md), [Module 03 (Entra & Managed Identity)](./03-entra-id-managed-identities-and-zero-secret-auth.md), [Module 05 (Private Link & SNAT)](./05-vnets-private-link-snat-and-front-door-networking.md), and [Module 07 (Cosmos DB Partitioning & Consistency)](./07-cosmos-db-partitioning-ru-economics-and-change-feed.md) (12 minutes).
-2. Read the end-to-end architecture diagram and Principal review defense table in [Module 11](./11-capstone-designing-meridian-on-azure.md) (10 minutes).
-3. Skim the **Azure Quotas, Limits, and Failure Playbook** tables in [Module 12](./12-reference.md) (8 minutes).
+If an interview loop is tomorrow and you just want a sharp refresher:
+1. Skim the **Service Selection Decision Matrices** and **Common Azure Production Failure Modes** in [Module 10](./10-reference.md) (12 minutes).
+2. Read the architecture diagram and **Interview Tradeoff Defense Matrix** in [Module 09](./09-capstone-end-to-end-azure-system-design.md) (10 minutes).
+3. Check the `Before you move on` summaries at the end of [Module 02 (Compute)](./02-compute-hosting-and-execution-models.md), [Module 03 (Networking)](./03-networking-ingress-and-private-connectivity.md), [Module 06 (Cosmos DB)](./06-cosmos-db-partitioning-consistency-and-change-feed.md), and [Module 07 (Messaging)](./07-messaging-event-hubs-service-bus-and-event-grid.md) (8 minutes).
 
-## The running example: `Microsoft.Meridian`
+## Running example: the `Meridian` SaaS platform
 
-Throughout all eleven teaching modules, we ground every contract and trade-off in a single realistic Azure platform service called **`Microsoft.Meridian`**: a multi-region, multi-tenant **Cloud Workload Compliance and Telemetry Platform** exposed as a native Azure Resource Provider.
+Rather than inventing a new toy domain in every chapter, the modules illustrate how services fit together using a realistic B2B cloud platform called **`Meridian`**: a multi-region, multi-tenant operational telemetry, rule evaluation, and automated remediation SaaS built on Azure.
+Meridian ingests high-volume event streams from enterprise customers (both over the public internet and privately from customer VNets), evaluates tenant rules in near real time, stores hot operational findings, relational billing/account state, and cold analytical archives, dispatches ordered remediation workflows, and rolls updates out safely across cellular regional stamps.
 
-Customers onboard by creating `/subscriptions/{subId}/resourceGroups/{rg}/providers/Microsoft.Meridian/workspaces/{workspaceName}` via ARM, Bicep, or Terraform, optionally attaching a customer-owned **Private Endpoint**, a **Customer-Managed Key (`CMK`)** in Azure Key Vault, or a dedicated **Managed Resource Group** in their subscription.
-On the Data Plane, tens of thousands of customer VMs and Kubernetes clusters stream security and health events at `800,000 events/sec` into regional **Deployment Stamps**, where Meridian evaluates tenant rules, stores indexed workspace state in **Cosmos DB** and compressed archives in **Zone-Redundant Blob Storage (`ZRS`)**, dispatches remediation workflows over **Service Bus Sessions**, and runs identically in **Azure Public** and **Azure US Government**.
+## How to study actively
 
-## Source tiers and what to trust
+When you read a comparison table in this guide, practice summarizing the decision rule in **one spoken sentence** as if you were standing at a whiteboard.
+After finishing a chapter, open [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md) and talk or jot through the recall questions and the two Principal scenarios before checking [`exercises/ANSWER-BOOK.md`](./exercises/ANSWER-BOOK.md).
 
-Azure evolves continuously, and blog posts from five years ago routinely cite retired limits (such as legacy per-instance ARM hourly quotas instead of regional token buckets, or `20 GB` hard tenant limits without Hierarchical Partition Keys).
-Every technical claim in this book is grounded in three public tiers:
-- **Tier 1 (Normative Platform Specifications and Wire Contracts)**: Official ARM REST / async-operation contracts, IETF OAuth 2.0 / OIDC / `W3C TraceContext` RFCs, and Cosmos DB TLA+ consistency specifications.
-- **Tier 2 (Official Microsoft Engineering Guides and SDK Documentation)**: Microsoft Learn service-limit specifications, Azure Well-Architected Framework design guides, Azure Architecture Center patterns (`Deployment Stamps`, `Geodes`, `Private Link`), Azure SDK for `.NET` design guidelines (`Azure.Core` and `Azure.Identity`), and Kusto Query Language (`KQL`) performance documentation.
-- **Tier 3 (Verified Local Mechanistic Models)**: Deterministic C# implementations in `exercises/AzurePrincipalDrills/` that make protocol state transitions, token caching, partition RU dilution, and SNAT port reuse concrete and testable.
-
-## How to read actively
-
-Whenever a module shows an HTTP wire exchange (such as `202 Accepted` with `Azure-AsyncOperation` and `Retry-After`) or a partitioning calculation (such as dividing `30,000 RU/s` across `6` physical partitions), pause and trace what happens when a network retry, a node reboot, or a single noisy tenant hits that boundary.
-After finishing each chapter, close the text, answer the six Part A recall prompts in [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md) in writing, and implement the Part B drill in [`exercises/AzurePrincipalDrills/`](./exercises/AzurePrincipalDrills/).
-
-Begin with [Module 01: Azure Fabric Hierarchy and ARM Architecture](./01-azure-fabric-hierarchy-and-arm-architecture.md).
+Begin with [Module 01: Azure Hierarchy, Regions, and ARM Fundamentals](./01-azure-hierarchy-regions-and-arm-fundamentals.md).

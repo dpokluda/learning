@@ -1,449 +1,171 @@
-# Exercise Companion: Sections 01 to 11
+# Exercise Companion: Sections 01 to 09
 
 > Read [`00-HOW-TO-USE.md`](./00-HOW-TO-USE.md) first.
-> Answer **Part A** in writing with the module closed, implement **Part B** until your tests pass, and only then check [`ANSWER-BOOK.md`](./ANSWER-BOOK.md).
+> Talk through or jot down your answers to **Part A** and **Part B** with the chapter closed before checking [`ANSWER-BOOK.md`](./ANSWER-BOOK.md).
 
-## Exercise Index
+## Section Index
 
-| Section | Module | Core Azure invariant proved in Part B |
+| Section | Module | Core interview skill practiced |
 | --- | --- | --- |
-| [Section 01](#section-01-azure-fabric-hierarchy-and-arm-architecture) | 01 Fabric & ARM Architecture | Hierarchical ARM Resource ID parsing across child/extension scopes; regional per-principal and $15\times$ subscription token buckets. |
-| [Section 02](#section-02-building-resource-providers-and-async-lro-contracts) | 02 Resource Providers & LROs | Declarative `PUT` idempotency, `409` active-LRO exclusivity, `412` `ETag` guards, `Azure-AsyncOperation` status, and `204` `DELETE`. |
-| [Section 03](#section-03-entra-id-managed-identities-and-zero-secret-auth) | 03 Entra ID & Managed Identities | Singleflight cold-start token caching with proactive `RefreshOn` background renewal across `IMDS` outages; `aud` + AppRole validation. |
-| [Section 04](#section-04-key-vault-managed-hsm-and-cryptography-at-scale) | 04 Key Vault & Managed HSM | Weighted 10-second HSM quota math (`RSA-4096` = $8\times$ `RSA-2048`); versionless `CMK` wrapping with cached versioned unwrap and TTL revocation. |
-| [Section 05](#section-05-vnets-private-link-snat-and-front-door-networking) | 05 Private Link, DNS & SNAT | `privatelink.*` split-horizon `NXDOMAIN` reproduction and `FallbackToInternet` fix; `NAT Gateway` multi-destination SNAT reuse and `65s` cooldown. |
-| [Section 06](#section-06-azure-storage-architecture-and-consistency-physics) | 06 Azure Storage Physics | Invisible uncommitted `StageBlock` uploads until atomic `CommitBlockList` with `ETag` CAS and `15-60s` bounded Blob Lease enforcement. |
-| [Section 07](#section-07-cosmos-db-partitioning-ru-economics-and-change-feed) | 07 Cosmos DB Partitioning & RUs | Monotonic `50 GB / 10K RU` physical partition splits permanently diluting per-partition `RU/s`; `x-ms-session-token` `LSN` read-your-writes. |
-| [Section 08](#section-08-messaging-fabric-event-hubs-service-bus-and-event-grid) | 08 Event Hubs, Service Bus & Grid | Service Bus `MessageId` dedup, `$DeadLetterQueue` isolation, and `SessionId` FIFO Sequential Convoys; Event Hubs `OwnerLevel` epoch fencing. |
-| [Section 09](#section-09-safe-deployment-practices-stamps-and-sovereign-clouds) | 09 SDP Stamps & Sovereign Clouds | Dual bake-time + minimum-sample-volume + SLO burn promotion gates; air-gapped Sovereign Cloud endpoint resolution without hardcoded suffixes. |
-| [Section 10](#section-10-azure-sdk-for-net-resiliency-and-kql-observability) | 10 `Azure.Core` & KQL Triage | Server `Retry-After` floor + non-idempotent timeout safety in `HttpPipeline`; Kusto `datetime` shard + inverted term-index pruning before JSON parse. |
-| [Section 11](#section-11-capstone-designing-microsoftmeridian-end-to-end) | 11 Capstone: `Microsoft.Meridian` | End-to-end sovereign stamp workspace provisioning, statically stable Data Plane ingestion during Control Plane outage, `CMK` caching, and `SDP` gating. |
+| [Section 01](#section-01-azure-hierarchy-regions-and-arm-fundamentals) | [01 Hierarchy, Regions & ARM](../01-azure-hierarchy-regions-and-arm-fundamentals.md) | Designing across AZs and unpaired regions; Subscription scale boundaries; Control vs Data Plane |
+| [Section 02](#section-02-compute-hosting-and-execution-models) | [02 Compute Hosting](../02-compute-hosting-and-execution-models.md) | Picking and defending `Container Apps` vs `AKS` vs `App Service` vs `Functions` |
+| [Section 03](#section-03-networking-ingress-and-private-connectivity) | [03 Networking & Private Link](../03-networking-ingress-and-private-connectivity.md) | Composing `Front Door`, `APIM`, and `Private Link`; diagnosing DNS and `SNAT` failures |
+| [Section 04](#section-04-entra-id-managed-identities-and-key-vault) | [04 Entra ID & Key Vault](../04-entra-id-managed-identities-and-key-vault.md) | Zero-secret Managed Identities, resilient token caching, and `Key Vault` envelope encryption |
+| [Section 05](#section-05-blob-storage-relational-databases-and-caching) | [05 Storage, SQL & Redis](../05-storage-relational-databases-and-caching.md) | `ZRS` vs `GRS`, atomic blob patterns, `PostgreSQL`/`SQL` tiers + pooling, and `Managed Redis` |
+| [Section 06](#section-06-cosmos-db-partitioning-consistency-and-change-feed) | [06 Cosmos DB](../06-cosmos-db-partitioning-consistency-and-change-feed.md) | Physical partition `RU` dilution, Hierarchical Partition Keys, `Session` tokens, and Change Feed |
+| [Section 07](#section-07-messaging-event-hubs-service-bus-and-event-grid) | [07 Messaging Services](../07-messaging-event-hubs-service-bus-and-event-grid.md) | Matching workloads to `Event Hubs`, `Service Bus` (`Peek-Lock` + Sessions), and `Event Grid` |
+| [Section 08](#section-08-deployment-stamps-safe-rollouts-and-observability) | [08 Stamps, SDP & Observability](../08-deployment-stamps-safe-rollouts-and-observability.md) | `Subscription-per-Stamp` cells, `SDP` promotion gates, SDK timeouts, and `KQL` triage |
+| [Section 09](#section-09-capstone-end-to-end-azure-system-design) | [09 End-to-End Capstone](../09-capstone-end-to-end-azure-system-design.md) | Synthesizing a multi-region Azure SaaS architecture and handling interviewer pushback |
 
 ---
 
-## Section 01: Azure Fabric Hierarchy and ARM Architecture
+## Section 01: Azure Hierarchy, Regions, and ARM Fundamentals
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. Distinguish **Geographies**, **Regions**, **Availability Zones (`AZs`)**, and **Paired Regions** on Azure. Why must modern Azure services never assume every primary region has a native paired twin?
-2. Contrast **Locally Redundant**, **Zonal (Pinned)**, and **Zone-Redundant** deployments: in each mode, who is responsible for cross-zone replication and traffic failover when Zone 2 loses power?
-3. Why does an Azure **Resource Group** have its own `location` property if it can hold child resources in any region, and what breaks versus stays healthy during an outage of the Resource Group's metadata region?
-4. Trace the five governance steps **Azure Resource Manager (`ARM`)** executes synchronously before forwarding a `PUT` request to a Resource Provider, and explain why an RP endpoint must verify ARM's mutual-TLS client certificate.
-5. State ARM's **Regional Token-Bucket Throttling** limits for `reads`, `writes`, and `deletes` (both per-principal and the subscription-wide multiplier), and explain why old `12,000 reads/hour per ARM instance` mental models no longer describe ARM behavior.
-6. Instead of polling thousands of individual ARM `GET` endpoints in a loop to inventory subscription state, which Azure service should fleet controllers query to avoid exhausting subscription read buckets?
+1. Why do Availability Zones inside a region allow synchronous `RPO = 0` replication without hurting latency, whereas cross-region replication usually has `RPO > 0`?
+2. Why is it unsafe to assume every primary Azure region has a native Azure Paired Region when designing disaster recovery?
+3. Why should large Azure platforms isolate production environments or stamps into separate **Subscriptions** rather than putting everything into separate **Resource Groups** inside one subscription?
+4. Why does an Azure Resource Group have its own `location` property even though its child resources can live in other regions, and what operational rule follows from that?
+5. Why must high-QPS runtime services never call Azure Resource Manager (`ARM`) on the request path, and what service replaces ARM `GET` polling loops for infrastructure inventory?
 
-### Part B: Hands-On C# Drill (`Chapter01.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Parse canonical ARM Resource IDs accurately across root resources, multi-level child resources (`workspaces/policies`), and attached extension resources (`/providers/Microsoft.Authorization/locks/...`) without fragile fixed-index array splits. Separately, enforce ARM's regional write token bucket (`200` burst, `10/sec` refill per service principal) paired with the $15\times$ subscription-wide global bucket (`3,000` burst, `150/sec` refill).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter01
-{
-    [TestMethod]
-    public void Arm_resource_id_parser_extracts_nested_child_and_extension_scopes_accurately()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Arm_regional_token_bucket_enforces_both_per_principal_and_15x_global_subscription_ceilings()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (Unpaired European Expansion)**: Your B2B SaaS currently runs in `East US 2` and `West US 2` and relies on Azure's native region pairing (`GRS` storage and paired update serialization). Product asks you to launch an EU data-residency deployment primary in `Italy North` with `RPO = 0` for single-datacenter failures and cross-region disaster recovery inside the EU. How do you adapt your high-availability and DR design?
+2. **Troubleshooting Scenario (Subscription-Wide Deployment Brownout)**: Forty microservice teams share one `"Production"` Azure subscription, separated cleanly by Resource Groups. After an internal platform team rolls out a custom Kubernetes operator across 30 clusters to check Azure resource tags every 3 seconds via ARM `GET` calls, unrelated teams start seeing CI/CD Bicep deployments fail with `HTTP 429`. Explain the mechanism and both the immediate and structural fixes.
 
 ---
 
-## Section 02: Building Resource Providers and Async LRO Contracts
+## Section 02: Compute Hosting and Execution Models
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. Contrast the normative ARM Resource Provider contract for **`PUT`**, **`PATCH`**, and **`DELETE`**. What exact HTTP status code must `DELETE` return when the target resource has already been deleted, and why?
-2. How should an RP respond when a second `PUT` arrives for the same resource while an asynchronous provisioning operation is still non-terminal: (a) if the payload matches the in-flight goal state versus (b) if the payload requests a conflicting SKU?
-3. How do `If-Match` and `If-None-Match: "*"` `ETag` headers prevent lost updates and duplicate creations?
-4. Name the **only three terminal values** of `properties.provisioningState` recognized by ARM, and explain what happens to a Bicep deployment if a crashed worker leaves `provisioningState` set to `"Provisioning"` indefinitely.
-5. Contrast polling **`Azure-AsyncOperation`** against polling **`Location`** (header precedence, HTTP status codes while in progress vs completed, and response JSON body shape).
-6. Why does a caller granted RBAC permission *only* at the leaf resource scope receive `403 Forbidden` when polling `/subscriptions/{sub}/providers/Microsoft.Meridian/locations/{region}/operationStatuses/{opId}`, and how do you prevent that?
+1. What managed components sit underneath **Azure Container Apps (`ACA`)**, and when should a team graduate from `ACA` to **`AKS`**?
+2. Contrast **pod-level autoscaling** (`HPA` / `KEDA` on existing warm nodes) with **node-level autoscaling** on `AKS`: how do their scaling latencies differ during a sudden traffic spike?
+3. Why should `AKS` clusters isolate cluster-critical pods (`CoreDNS`, metrics, networking) onto a tainted `System` node pool separate from `User` application node pools?
+4. When is **Azure App Service** a better engineering choice than containers or serverless functions?
+5. Name two pitfalls of placing a core production API or high-volume 24/7 stream processor onto basic Consumption-plan **Azure Functions**, and state which Functions plans support VNet private networking and warm instances.
 
-### Part B: Hands-On C# Drill (`Chapter02.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement a declarative `MeridianResourceProvider` supporting goal-state idempotent `PUT` (`201` on creation, `200` on identical replay), `409 Conflict` on conflicting mutations while non-terminal, `400` on immutable `location` changes, `412 Precondition Failed` on `If-Match` `ETag` mismatch, `Azure-AsyncOperation` status transitions (`InProgress -> Succeeded/Failed`), and idempotent `DELETE` (`200` then `204`).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter02
-{
-    [TestMethod]
-    public void Put_is_goal_state_idempotent_blocks_conflicting_in_flight_mutations_and_tracks_async_status()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Etag_optimistic_concurrency_and_idempotent_delete_honor_arm_rpc_contract()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (Right-Sizing Compute for a 12-Person Team)**: A 12-engineer team is building a containerized B2B SaaS consisting of 4 REST APIs (`500 RPS` steady), 3 `Service Bus` background workers whose queue depth spikes `20x` at the top of every business hour, and 1 nightly cleanup job. Nobody on the team wants to spend full-time capacity operating Kubernetes upgrades. Propose the cleanest Azure compute setup and state what future requirement would justify moving to `AKS`.
+2. **Troubleshooting Scenario (Serverless Burst Melts the Database)**: An engineering team builds an event-driven webhook processor on **Azure Functions** that writes directly to a relational `PostgreSQL` database. During a partner marketing campaign, webhook volume jumps `50x` in 15 seconds; Functions scales out effortlessly to 300 instances, and 5 seconds later almost all requests fail with database connection errors. Diagnose the architectural mismatch and redesign the flow.
 
 ---
 
-## Section 03: Entra ID, Managed Identities, and Zero-Secret Auth
+## Section 03: Networking, Ingress, and Private Connectivity
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. Distinguish an Entra **Application Object (`appId`)** from a **Service Principal (`ObjectId`)** in a multi-tenant SaaS architecture. Which identifier is placed in `principalId` when creating an Azure RBAC `RoleAssignment`?
-2. Contrast **Entra Directory Roles**, **Azure RBAC `actions`**, and **Azure RBAC `dataActions`**. Why can a subscription `Contributor` delete a Key Vault or Cosmos DB account yet fail with `403` when reading a secret or document?
-3. When should a Principal service choose a **User-Assigned Managed Identity (`UAMI`)** over a **System-Assigned Managed Identity**, and how does **Workload Identity Federation** on AKS differ from VM-level **`IMDS` (`169.254.169.254`)**?
-4. State the **two production hazards** of using unconstrained `DefaultAzureCredential` on an Azure host (privilege fallback and `ManagedIdentityCredential` retry mode).
-5. Why must `TokenCredential` instances be registered as **Singletons**, and how does proactive renewal at **`AccessToken.RefreshOn`** protect Data Plane static stability during an `IMDS` or Entra ID blip?
-6. Contrast **App Roles** (`client_credentials`) with **On-Behalf-Of (`OBO`)** token exchange, and explain how **Managed Resource Groups (`MRG`) + `denyAssignments`** enable secretless cross-tenant customer-hosted data planes.
+1. Distinguish **Azure Front Door**, **Application Gateway**, **Azure API Management (`APIM`)**, and **Azure Load Balancer** across scope (global vs regional), OSI layer (`L4` vs `L7`), and primary responsibility.
+2. Why is stacking `Front Door -> Application Gateway -> APIM -> Kubernetes Ingress` in series usually an anti-pattern, and how does Front Door Premium connect to regional backends without exposing public regional IPs?
+3. Why does **Azure Private Link** succeed in multi-tenant B2B SaaS scenarios where **VNet Peering** fails?
+4. How does Azure's **`privatelink.*` split-horizon DNS** allow an application inside a VNet to connect to a private IP (`10.0.2.8`) while still passing TLS certificate hostname validation for a public domain name?
+5. Explain how **outbound `SNAT` port exhaustion** happens on a single cluster node even when the rest of the cluster is idle, and name the two fixes (application-level and infrastructure-level) that eliminate it.
 
-### Part B: Hands-On C# Drill (`Chapter03.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement `ResilientProactiveTokenCache` (coalescing concurrent cold-start callers via singleflight locking, triggering non-blocking background refresh once `now >= RefreshOn`, and continuing to serve the valid cached token if `IMDS` fails during the `RefreshOn..ExpiresOn` window) plus `EntraAppRoleValidator` (blocking Confused Deputy audience replay and missing App Roles).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter03
-{
-    [TestMethod]
-    public Task Proactive_refresh_on_token_cache_coalesces_cold_starts_and_survives_imds_outage_inside_refresh_window()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Entra_s2s_token_validator_rejects_confused_deputy_audience_mismatch_and_missing_app_roles()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (Zero-Public-Internet Bank Onboarding)**: A tier-1 bank wants their workloads in Azure (`10.0.0.0/16` VNet) to send sensitive requests to your multi-tenant SaaS (`also using 10.0.0.0/16` internally) with zero public internet traversal, zero inbound firewall rules opened into the bank's VNet, and assurance that compromised VMs inside the bank cannot use that network path to exfiltrate data to an attacker's tenant on your SaaS. Walk through the Azure networking design.
+2. **Troubleshooting Scenario (The Broken Partner Storage Lookup)**: After your security team enables a Private Endpoint and links a Private DNS Zone (`privatelink.blob.core.windows.net`) in your production VNet for your own storage account (`stinternal`), a data-import worker inside that VNet suddenly starts failing with `NXDOMAIN` (host not found) when downloading public files from an external vendor's storage account (`stvendor.blob.core.windows.net`), even though `stvendor` works fine from your laptop. Why did `stvendor` break, and what single DNS link setting fixes it?
 
 ---
 
-## Section 04: Key Vault, Managed HSM, and Cryptography at Scale
+## Section 04: Entra ID, Managed Identities, and Key Vault
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. Compare **Key Vault Standard**, **Key Vault Premium**, and **Key Vault Managed HSM** across cryptographic hardware boundaries, RBAC governance independence, and object limits.
-2. Why must every production Key Vault use **Azure RBAC authorization** (`enableRbacAuthorization: true`) rather than legacy Vault Access Policies, and why are **Soft Delete + Purge Protection** mandatory for Customer-Managed Keys (`CMK`)?
-3. State Key Vault's **10-second per-vault regional transaction limits** for `RSA-2048` software keys, `RSA-2048` HSM keys, `RSA-3072` HSM keys, and `RSA-4096` HSM keys. Why does switching from `RSA-2048 HSM` to `RSA-4096 HSM` reduce throughput by $8\times$?
-4. Why does creating `20` separate Key Vaults inside **one single Azure Subscription** fail to increase aggregate `UnwrapKey` throughput past $5\times$ a single vault's limit?
-5. When implementing **`CMK` Envelope Encryption** with Key Vault **Autorotation** enabled, why must your configuration store a **versionless Key URI** for wrapping new `DEK`s while your ciphertext header stores the **exact versioned `KeyId`** for unwrapping?
-6. Describe the **Two-Phase Dual-Valid Rotation Protocol** (including **Subject Name + Issuer [`SN+I`]** trust) for rotating X.509 client certificates across a fleet with zero downtime.
+1. Distinguish an Entra **Application Object (`appId`)** from a **Service Principal (`ObjectId`)** in a multi-tenant application, and explain which one receives Azure RBAC role assignments.
+2. Why can an engineer with the subscription `Contributor` role delete a Key Vault or Storage Account yet receive `403 Forbidden` when trying to read a secret or blob?
+3. Why are **User-Assigned Managed Identities (`UAMIs`)** usually preferred over System-Assigned Managed Identities in production stamps, and how does **Workload Identity Federation** on `AKS` improve security over node-level `IMDS`?
+4. Name two reasons to register an explicit **`ManagedIdentityCredential` / `WorkloadIdentityCredential` singleton** in production rather than creating `new DefaultAzureCredential()` per request.
+5. How does **Envelope Encryption** allow a service to encrypt `100,000 records/sec` under a customer's Key Vault key (`CMK`) without hitting Key Vault throttling limits, while still honoring key autorotation and bounded revocation?
 
-### Part B: Hands-On C# Drill (`Chapter04.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement `WeightedKeyVaultThrottleGate` (enforcing the shared 4,000-unit 10-second rolling budget where `RSA-2048 SW = 1`, `RSA-2048 HSM = 2`, `RSA-3072 HSM = 8`, and `RSA-4096 HSM = 16`, returning `RetryAfterSeconds` on exhaustion) and `CmkEnvelopeEncryptor` (wrapping `AES-256-GCM` `DEK`s against the latest autorotated key of a versionless `CMK` URI, caching unwrapped `DEK`s by versioned `KeyId` for a 15-minute TTL, and failing deterministically after TTL expiration if customer access is revoked).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter04
-{
-    [TestMethod]
-    public void Weighted_key_vault_budget_throttles_rsa4096_hsm_eight_times_faster_than_rsa2048_hsm()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Versionless_cmk_uri_wraps_with_latest_autorotated_version_and_unwraps_historical_versions_from_cache()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (Customer-Managed Keys with Zero-Downtime Autorotation)**: Regulated enterprise customers demand the ability to encrypt all stored tenant data in your SaaS using a root key in *their* own Azure Key Vault, with automatic 90-day key rotation and a guarantee that revoking access cuts off decryption within 15 minutes. Design the identity delegation, write path, read path, and caching model.
+2. **Troubleshooting Scenario (Auth Collapse Under Traffic + Confused Deputy Risk)**: During a load test at `3,000 RPS`, an API service begins throwing `HTTP 429` errors from `IMDS` / Entra ID. While reviewing the code, you also notice the API accepts a user's frontend bearer token and uses its own privileged Managed Identity to fetch downstream customer documents without checking whether the calling user has access to those documents. Fix both flaws.
 
 ---
 
-## Section 05: VNets, Private Link, SNAT, and Front Door Networking
+## Section 05: Blob Storage, Relational Databases, and Caching
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. Why does **Azure Private Link (`Private Endpoint` + `Private Link Service`)** scale cleanly for multi-tenant PaaS/SaaS services where **VNet Peering** (`RFC 1918` CIDR overlap) and **VNet Injection** fail, and in which direction can TCP connections be initiated across a Private Endpoint?
-2. Trace the **`privatelink.*` public `CNAME` indirection chain** (`stcontoso.blob.core.windows.net -> stcontoso.privatelink.blob.core.windows.net`) for both an external internet caller and a VNet caller with a linked Private DNS Zone.
-3. Walk through the exact **`privatelink` `NXDOMAIN` peer-resource bug**: why does linking `privatelink.blob.core.windows.net` to your VNet break resolution to a partner's *public* storage account if that partner also attached a Private Endpoint in their own VNet, and what VNet Link setting fixes it?
-4. Contrast **Default Load Balancer Outbound SNAT (`Static Preallocation`)** with **Azure NAT Gateway (`Dynamic On-Demand SNAT`)**, including NAT Gateway's port count per Public IP, maximum Public IPs, multi-destination port reuse rule, and `TCP FIN` cooldown timer.
-5. How does **Azure Front Door Premium (`AFD`)** accelerate global TLS handshakes (`Split-TCP Anycast`), and how does `AFD -> Private Link Origin` allow regional stamps to operate with zero public ingress IPs?
-6. Why does attaching a 1-million-port NAT Gateway **not** excuse instantiating `new HttpClient()` per outbound call in `.NET`?
+1. Why does **`ZRS`** (Zone-Redundant Storage) protect against a single datacenter fire better than plain **`GRS`** (Geo-Redundant Storage), and what happens to in-flight writes during an unplanned `GRS` regional failover?
+2. When should you enable **Hierarchical Namespace (`ADLS Gen2`)** on an Azure Storage account, and how do **`Stage Block` + `Commit Block List`** prevent readers from seeing partial uploads?
+3. Why are shared Storage Account Keys disabled (`allowSharedKeyAccess: false`) in hardened Azure services, and how do you still grant external clients temporary direct-upload URLs?
+4. Compare **Zone-Redundant General Purpose**, **Business Critical**, and **Hyperscale** relational architectures in Azure SQL / PostgreSQL: what architectural change lets Hyperscale reach `100+ TB` with rapid read replicas?
+5. Why must **Azure Managed Redis** never be used as the sole durable system of record even when zone redundancy is enabled?
 
-### Part B: Hands-On C# Drill (`Chapter05.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement `SplitHorizonPrivateDnsResolver` (demonstrating `NXDOMAIN` on peer `privatelink` CNAMEs when `enableFallbackToInternet` is `false` and proper public fallback when `true`) and `SimulatedNatGateway` (allowing simultaneous reuse of the same SNAT port across distinct destination endpoints while enforcing a `65,000 ms` cooldown after `TCP FIN` toward the same destination).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter05
-{
-    [TestMethod]
-    public void Split_horizon_privatelink_dns_causes_nxdomain_on_peer_private_endpoint_resources_until_fallback_is_enabled()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Nat_gateway_reuses_snat_ports_across_distinct_destinations_and_enforces_65s_tcp_fin_cooldown_per_destination()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (Multi-Gigabyte Config Bundle Distribution)**: Every 5 minutes, a control-plane compiler produces a `600 MB` binary rule index that `200` regional gateway pods download into memory; readers must never observe a torn half-uploaded file, and two compiler instances racing during a deployment must never silently clobber each other's metadata state. Design the storage workflow using native Azure Blob Storage primitives.
+2. **Troubleshooting Scenario (Cache Stampede & Connection Starvation)**: Every day at `09:00:00 UTC`, a batch job invalidates or expires `20,000` cached tenant dashboard keys in **Azure Managed Redis** at the exact same second; within 2 seconds, `PostgreSQL Flexible Server` hits 100% connection saturation and rejects transactional user logins. Identify both failure mechanisms and how to harden the cache and database tiers.
 
 ---
 
-## Section 06: Azure Storage Architecture and Consistency Physics
+## Section 06: Cosmos DB Partitioning, Consistency, and Change Feed
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. What consistency guarantee does Azure Storage provide inside the primary region? Compare **`LRS`**, **`ZRS`**, **`GRS`**, and **`GZRS`** across availability-zone survival, paired-region dependency, and unplanned regional failover **`RPO`**.
-2. Why is **`ZRS`** superior to plain **`GRS`** when a single datacenter suffers a fire or cooling failure, and why does `GZRS` fail to deploy in newer Azure regions like `italynorth` or `polandcentral`?
-3. When should you enable **ADLS Gen2 Hierarchical Namespace (`isHnsEnabled: true`)** over flat Blob Storage?
-4. Trace how **`StageBlock` (`Put Block`) + `CommitBlockList` (`Put Block List`)** guarantees atomic reader visibility on multi-gigabyte blobs, and explain how `If-Match` and `If-None-Match: "*"` `ETag` conditions prevent lost updates.
-5. What are the valid bounded durations of an **Azure Blob Lease**, why should automated fleets avoid `-1` infinite leases, and why is a Blob Lease alone insufficient to fence writes against a *separate* database?
-6. Contrast **Account/Service SAS** with **User Delegation SAS**: why does setting `allowSharedKeyAccess: false` break Service SAS, and how does User Delegation SAS sign Valet Key URLs using Entra ID credentials?
+1. When should you choose **Azure SQL / PostgreSQL** over **Cosmos DB**, and when does **Cosmos DB** clearly win?
+2. Explain the relationship between **Logical Partitions** and **Physical Partitions** in Cosmos DB, including why historical data spikes permanently affect per-partition `RU/s` ceilings ($R_{\text{total}} / P$).
+3. How do **Hierarchical Partition Keys (`HPK`)** solve the classic multi-tenant dilemma between partitioning solely by `/tenantId` versus solely by `/itemId`?
+4. Compare **Point Reads** (`ReadItem` by `(partitionKey, id)`) against single-item `SELECT` queries, and explain how custom **Indexing Policies** and native **`TTL`** reduce write `RU` costs.
+5. Contrast Cosmos DB's **`Strong`**, **`Bounded Staleness`**, and **`Session`** consistency levels, and explain why a stateless load-balanced web app using `Session` consistency can accidentally serve stale reads right after a user's write.
 
-### Part B: Hands-On C# Drill (`Chapter06.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement `SimulatedBlockBlobContainer` supporting invisible uncommitted block staging (`StageBlock`), atomic `CommitBlockList` assembly guarded by `If-None-Match: "*"`, `If-Match` `ETag` Compare-And-Swap (`412` on mismatch), and `15-60s` time-bounded exclusive **Blob Leases** that automatically expire if the lease holder crashes.
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter06
-{
-    [TestMethod]
-    public void Staged_blocks_remain_invisible_until_commit_block_list_and_etag_preconditions_block_lost_updates()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Bounded_blob_lease_blocks_unleased_writes_until_lease_expires_after_worker_crash()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (Multi-Tenant Activity & Outbox Store)**: You are designing the operational event/findings store for a B2B platform with `8,000` small tenants (`< 50 MB` each) and `15` Fortune 100 tenants (`150 GB` and `15,000 RU/s` peak each). Queries almost always filter by `tenantId` (and often `tenantId + workspaceId`), items expire after `90 days`, and every state change must trigger downstream search indexing reliably without dual-write bugs. Design the Cosmos DB container configuration end to end.
+2. **Troubleshooting Scenario (Mystery `429`s at `12%` Utilization)**: On-call pages you because Cosmos DB is returning thousands of `HTTP 429` throttling errors per minute, yet the main Azure Monitor container `RU` consumption chart sits calmly at `12%` of your `50,000 RU/s` autoscale ceiling. How do you confirm the root cause in 60 seconds, why didn't raising container `RU/s` slightly fix it, and what is the long-term fix?
 
 ---
 
-## Section 07: Cosmos DB Partitioning, RU Economics, and Change Feed
+## Section 07: Messaging: Event Hubs, Service Bus, and Event Grid
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. Contrast a Cosmos DB **Logical Partition** (`20 GB` cap) with a **Physical Partition** (`50 GB` and `10,000 RU/s` cap). Write the formula for the maximum `RU/s` available to a single physical partition when a container has $R_{\text{total}}$ `RU/s` across $P$ physical partitions, and explain why historical data spikes cause permanent `RU` dilution!
-2. How do **Hierarchical Partition Keys (`HPK`, up to 3 levels)** allow a single tenant to grow past `20 GB` and `10,000 RU/s` while avoiding full `1,000`-partition fan-out on tenant-prefix queries, and when is a low-cardinality Level-1 key problematic during initial ingestion?
-3. Compare the `RU` cost of a `1 KB` **`ReadItemAsync(id, pk)` point read** versus a `SELECT * FROM c WHERE c.id = ...` SQL query, and explain how customizing the **Indexing Policy** reduces write `RU` consumption.
-4. Name Cosmos DB's **five consistency levels** from strongest to weakest. How does **Dynamic Quorum** improve availability on `3+`-region `Strong` accounts, and why is `Bounded Staleness` an anti-pattern on multi-region write accounts?
-5. How does **`Session` consistency** guarantee Read-Your-Writes at `1 RU` cost using **`x-ms-session-token`**, and what happens when stateless web servers fail to pass that token across requests?
-6. What are the transactional scope and limits of **`TransactionalBatch`**, and why should **Cosmos DB Change Feed** producers use **Soft-Delete (`isDeleted = true` + `TTL`)** instead of hard `DeleteItemAsync` calls?
+1. Summarize the core architectural difference between **Azure Event Hubs**, **Azure Service Bus**, and **Azure Event Grid** in terms of cursor ownership, replayability, and target workload.
+2. In **Event Hubs**, what caps maximum consumer parallelism inside a single Consumer Group, how does `OwnerLevel` (epoch) prevent split-brain processing during pod rebalances, and when should checkpoints be committed?
+3. In **Service Bus**, why can a healthy 8-minute background job execute **twice concurrently** and throw `MessageLockLost` at completion under default `Peek-Lock` settings, and how do you prevent it?
+4. How do Service Bus **Message Sessions (`SessionId`)** provide strict per-tenant FIFO ordering across 50 competing worker pods without creating 10,000 separate queues?
+5. How should a Service Bus producer send a job referencing a `40 MB` PDF document without degrading broker performance?
 
-### Part B: Hands-On C# Drill (`Chapter07.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement `CosmosContainerThroughputModel` (modeling monotonic physical partition splits at `50 GB` or `10,000 RU/s` and proving that shrinking data/RU later still divides `ProvisionedContainerRu / PhysicalPartitionCount` evenly, triggering hot-partition `429`s) and `CosmosPartitionReplicaSet` (proving `Session` consistency returns stale lagging-replica reads unless the caller propagates the `x-ms-session-token` `LSN` barrier).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter07
-{
-    [TestMethod]
-    public void Physical_partition_splits_permanently_dilute_per_partition_ru_budget_causing_hot_partition_429s()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Session_consistency_requires_propagating_partition_lsn_token_across_stateless_callers_to_read_own_writes()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (IoT Telemetry + Command Dispatch)**: Connected industrial sensors send `400,000` temperature/vibration readings per second that must feed (a) a real-time anomaly detector, (b) a machine-learning feature builder replaying the last 7 days of raw readings, and (c) a cold Parquet data lake; whenever an anomaly is confirmed, the platform dispatches an ordered shutoff/maintenance workflow per factory that retries transient ERP errors and isolates malformed commands for human inspection. Map each path to the right Azure messaging service and justify why one service should not handle both.
+2. **Troubleshooting Scenario (Stalled Partition vs Duplicate Execution)**: Team A used **Event Hubs** for an invoice-processing queue and complains that one corrupt JSON payload halted 20,000 healthy invoices behind it in Partition 3. Team B used **Service Bus** for VM-provisioning jobs and complains that slow 6-minute jobs sometimes run twice. Diagnose both teams' mistakes.
 
 ---
 
-## Section 08: Messaging Fabric: Event Hubs, Service Bus, and Event Grid
+## Section 08: Deployment Stamps, Safe Rollouts, and Observability
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. Contrast **Azure Event Hubs**, **Azure Service Bus**, and **Azure Event Grid** across data model (`stream` vs `brokered command` vs `discrete event`), cursor ownership, ordering guarantees, dead-lettering, and duplicate detection.
-2. In **Event Hubs**, how does `EventProcessorClient` coordinate partition ownership across pods, how do **`OwnerLevel` (`Epoch`) receivers** fence off zombie split-brain consumers at the AMQP broker layer, and when must `UpdateCheckpointAsync` be called?
-3. Explain the **Service Bus `Peek-Lock` + `MaxAutoLockRenewalDuration` trap**: what happens at `5 minutes and 1 second` when a default `ServiceBusProcessor` runs a `7-minute` provisioning task?
-4. How does Service Bus handle poison messages via `MaxDeliveryCount` and **`$DeadLetterQueue` (`DLQ`)** compared to an Event Hubs partition log?
-5. Explain how Service Bus **Message Sessions (`RequiresSession = true`, `SessionId = tenantId`)** implement the **Sequential Convoy** pattern so thousands of tenants run in parallel while each individual tenant's commands execute in strict FIFO order without races.
-6. What is **Event Hubs Capture**, and how does it eliminate custom stream-to-lakehouse archiver fleets?
+1. Give two concrete reasons why placing each **Deployment Stamp** inside its own dedicated **Azure Subscription** beats putting all stamps inside one large regional subscription.
+2. How does the Deployment Stamps pattern let one Bicep codebase serve both cost-efficient **Pooled SaaS** tenants and isolated **Single-Tenant** enterprise customers?
+3. Why must **feature flags and configuration changes** follow the exact same progressive **`SDP` ring schedule** as binary code deployments?
+4. Why is a time-only canary gate (*"promote after 12 hours if error rate `< 0.1%`"*) unsafe on its own, and what two additional conditions make an `SDP` promotion gate trustworthy?
+5. State the four selectivity habits that keep **`KQL`** live-site triage queries sub-second across billions of log rows.
 
-### Part B: Hands-On C# Drill (`Chapter08.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement `SimulatedServiceBusSessionQueue` (enforcing `MessageId` duplicate detection, exclusive per-`SessionId` worker locking and non-interleaved FIFO delivery, `Peek-Lock` timeout reclamation, and automatic `$DeadLetterQueue` routing after `maxDeliveryCount` abandons without blocking other tenant sessions) plus `EventHubPartitionEpochGate` (fencing stale `OwnerLevel` consumers upon rebalance).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter08
-{
-    [TestMethod]
-    public void Service_bus_sessions_enforce_per_tenant_fifo_convoy_dedup_and_dead_letter_without_blocking_other_tenants()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Event_hubs_epoch_receiver_fences_stale_consumer_upon_partition_rebalance()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Architecture Scenario (Global Rollout Pipeline for 6 Regions)**: Design a Safe Deployment Practices (`SDP`) rollout topology for a mission-critical Azure service running across `12` Deployment Stamps in `6` regions (`3` Availability Zones per stamp), ensuring neither a bad binary, a bad Bicep change, nor a bad feature flag can take down a full region or two failover regions simultaneously.
+2. **Troubleshooting Scenario (Slow Incident Triage & Hung Threads)**: During a regional storage brownout where one storage VIP drops packets silently, your C# gateway pods hang all incoming worker threads for over `6 minutes` per call before failing; meanwhile, the on-call engineer's `KQL` query (`Logs | where parse_json(Body).TenantId contains "contoso" | where Timestamp > ago(1h)`) times out after 5 minutes. Fix both the SDK client behavior and the `KQL` query.
 
 ---
 
-## Section 09: Safe Deployment Practices, Stamps, and Sovereign Clouds
+## Section 09: Capstone: End-to-End Azure System Design
 
-### Part A: Active Recall Questionnaire
+### Part A: Active Recall
 
-1. In the **Deployment Stamps** pattern on Azure, why should each production stamp live inside its **own dedicated Azure Subscription** rather than inside separate Resource Groups of one shared subscription?
-2. Why is flipping a global feature flag or configuration setting across all regions at once a violation of **Safe Deployment Practices (`SDP`)**?
-3. State the **AZ and Regional Serialization Rules** of `SDP` during broad rollout waves.
-4. Why is a time-only bake gate (`Wait 12 hours in Canary`) vulnerable to the **Quiet Weekend Trap**, and what three conditions must a sound `SDP` promotion gate check simultaneously?
-5. Contrast the ARM, Entra Authority, Storage, and Key Vault domain suffixes across **`AzureCloud`**, **`AzureUSGovernment`**, and **`AzureChinaCloud`**.
-6. How do you structure Bicep outputs, `TokenCredentialOptions.AuthorityHost`, and CI checks so a single C# service binary deploys cleanly into Sovereign Clouds with zero code changes?
+1. In a 60-minute Principal system-design interview on Azure, what sequence of phases keeps your presentation structured and prevents premature diving into SKU details?
+2. How do you achieve **Static Stability** between a SaaS Control Plane (where tenants edit rules, keys, and plans) and high-throughput Regional Data Plane Stamps?
+3. When does pairing **PostgreSQL Flexible Server** (control/relational state) with **Cosmos DB** (high-write partitioned state) and **`ZRS` `ADLS Gen2`** (cold analytical Parquet lake) make sense, and when would you simplify to fewer stores?
+4. How do **Azure Front Door Premium**, **Private Link**, and **NAT Gateway** work together so a regional stamp has zero public inbound IPs yet serves both public internet users and private VNet customers while calling external webhooks safely?
+5. What are the trade-offs between **Active-Passive** and **Active-Active** multi-region disaster recovery on Azure when operating in unpaired multi-AZ regions?
 
-### Part B: Hands-On C# Drill (`Chapter09.cs`)
+### Part B: Principal Design & Troubleshooting Scenarios
 
-**The invariant to implement:** Implement `SdpPromotionGate.EvaluateRingHealth` (blocking promotion when bake duration or minimum observed sample volume is unmet, and triggering `RollbackRequired` when short- or long-window SLO burn rates breach threshold) and `SovereignCloudCatalog` (resolving ARM, Entra Authority, Storage, and Key Vault endpoints dynamically across `AzureCloud`, `AzureUSGovernment`, and `AzureChinaCloud`).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter09
-{
-    [TestMethod]
-    public void Sdp_promotion_gate_requires_both_bake_duration_and_sample_volume_and_halts_on_burn_spike()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Sovereign_cloud_catalog_builds_air_gapped_endpoints_without_hardcoded_public_azure_domains()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
-
----
-
-## Section 10: Azure SDK for .NET Resiliency and KQL Observability
-
-### Part A: Active Recall Questionnaire
-
-1. Why are modern `Azure.Core` SDK clients (`BlobServiceClient`, `SecretClient`) **thread-safe Singletons** that do **not** implement `IDisposable`, while SDK input/output **model DTOs** (`KeyVaultSecret.Properties.Tags`) are *not* thread-safe?
-2. Trace the order of policies inside **`Azure.Core.HttpPipeline`**, and explain why the default `Retry.NetworkTimeout = 100s` across `MaxRetries = 3` can stall a Data Plane request for `> 400 seconds` if not tightened!
-3. When a network call throws a per-try timeout (`OperationCanceledException`), why is it safe to retry an idempotent `PUT` or `GET` yet **unsafe** to automatically retry a non-idempotent `POST` without an idempotency key?
-4. In **Kusto Query Language (`KQL`)**, state the selectivity ordering rule for `where` clauses (`datetime` shard pruning -> string term index -> numeric scan), and explain why `has` and `==` beat `contains` and `=~`.
-5. Why is `where DynamicCol has "0x80072EE2" | where DynamicCol.ErrorCode == "0x80072EE2"` orders of magnitude faster than `where DynamicCol.ErrorCode == "0x80072EE2"` alone over 500M rows?
-6. In `KQL`, which table belongs on the **left** side of a `join`, when should you add `hint.strategy=broadcast` vs `hint.shufflekey=<key>`, and what problem does `summarize arg_max(Timestamp, *) by Id` + `join kind=leftanti` solve during incident triage?
-
-### Part B: Hands-On C# Drill (`Chapter10.cs`)
-
-**The invariant to implement:** Implement `ResilientHttpPipeline` (enforcing linked per-try `CancelAfter` timeouts, honoring server `Retry-After` headers when larger than exponential backoff on `429/503`, and refusing blind retries on timed-out non-idempotent requests) and `KustoSelectiveExecutor` (pruning columnar extents by `datetime` min/max and inverted term index before parsing JSON rows).
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter10
-{
-    [TestMethod]
-    public Task Pipeline_honors_server_retry_after_on_429_and_refuses_unsafe_retry_on_non_idempotent_timeout()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Kusto_shard_and_term_index_planner_skips_extents_by_time_and_token_before_parsing_json()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
-
----
-
-## Section 11: Capstone: Designing `Microsoft.Meridian` End to End
-
-### Part A: Active Recall Questionnaire
-
-1. Walk through how **`Microsoft.Meridian`** separates its ARM Control Plane (`99.9%`, `PC/EC`) from its regional cellular Data Plane stamps (`99.99%`, `PA/EL`) so a complete 4-hour ARM or RP Control Plane outage causes **zero** Data Plane ingestion errors.
-2. Why does `Microsoft.Meridian` deploy `ZRS` Storage and Zone-Redundant Cosmos DB across 3 AZs rather than relying on `GRS` region pairs when launching in regions like `italynorth`?
-3. Trace how a customer's VNet workload connects privately to `Microsoft.Meridian` alongside roaming edge agents connecting via **Azure Front Door Premium**, while keeping **zero public IPs** on Meridian's regional stamp VNets.
-4. How does `Microsoft.Meridian` satisfy both `800,000 events/sec` throughput and a `15-minute` Customer-Managed Key (`CMK`) revocation SLA when a banking customer supplies an `RSA-4096 HSM` key (`25 ops/sec` vault ceiling)?
-5. Why does `Microsoft.Meridian` use **Hierarchical Partition Keys** (`["/workspaceId", "/clusterId", "/findingId"]`) in Cosmos DB, **Event Hubs + Capture** for raw telemetry, and **Service Bus Sessions** for workspace provisioning sagas?
-6. Explain how `Microsoft.Meridian` supports regulated Tier-4 customers who require compute and storage inside their own Azure subscription (`Managed Resource Group` + `denyAssignment` + cross-tenant delegated identity) and runs identically in `AzureUSGovernment`.
-
-### Part B: Capstone C# Drill (`Chapter11.cs`)
-
-**The invariant to implement:** Build `MeridianPlatformCoordinator` uniting Sovereign Cloud endpoint resolution (`AzureUSGovernment` vs `AzureCloud`), capacity-bounded subscription-isolated stamp placement (`italynorth` and `usgovvirginia`), asynchronous ARM `201` + `Azure-AsyncOperation` workspace provisioning that hydrates a stamp-local snapshot, statically stable Data Plane ingestion with cached per-workspace `AES-256-GCM` `CMK` `DEK`s while `ControlPlaneOffline = true`, and `SDP` ring promotion gating.
-
-**Starter stub:**
-
-```csharp
-namespace AzurePrincipalDrills;
-
-[TestClass]
-public sealed class Chapter11
-{
-    [TestMethod]
-    public void Meridian_capstone_provisions_sovereign_stamp_workspace_async_and_evaluates_statically_stable_data_plane()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Meridian_capstone_isolates_tenant_subscriptions_and_blocks_unsafe_rollout_promotion()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
+1. **Full Whiteboard Prompt (`Multi-Region Enterprise AI Gateway & Audit Platform`)**: Design a multi-tenant enterprise AI Gateway on Azure serving `5,000` companies at `40,000 RPS` across `US` and `EU` geographies. Requirements: private customer VNet connectivity option, per-tenant token-rate quotas, prompt/response safety filtering, zero-data-loss regional audit logging (`7-year` retention with optional `CMK`), near-real-time tenant usage/cost dashboards, and safe rollout isolation across Azure OpenAI / model backend capacity pools. Sketch the Azure components, data stores, and key failure defenses.
+2. **Adversarial Scope-Cut Follow-Up**: Halfway through your design above, the interviewer says: *"Your VP tells you the v1 launch is in 8 weeks with 5 engineers and 50 pilot customers (`200 RPS` total), not 5,000 customers. What do you cut or simplify immediately on Azure while preserving a clean path to v2 scale?"* Explain what stays and what gets deferred.
