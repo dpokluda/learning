@@ -26,6 +26,9 @@ Specifically, you will be able to explain how the Federation consistent-hashing 
 
 ## Prerequisites
 
+If Service Fabric is outside your specialty, start with [Service Fabric Foundations](../cloud-foundations/service-fabric/README.md).
+If you're unsure whether you need it, try its [readiness exercise using this book's cluster diagram and quota service](../cloud-foundations/service-fabric/06-read-the-essentials-diagram.md).
+
 You should be comfortable with C# and `.NET` (`async`/`await`, `CancellationToken`, ASP.NET Core Kestrel, dependency injection, and serialization) and core distributed-systems concepts.
 Chapters cross-link directly to [`../principal-software-engineer/`](../principal-software-engineer/), [`../azure-essentials/`](../azure-essentials/), and [`../kubernetes-essentials/`](../kubernetes-essentials/) where deeper background is helpful, while remaining completely self-contained.
 

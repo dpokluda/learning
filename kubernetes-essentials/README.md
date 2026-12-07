@@ -23,6 +23,8 @@ Specifically, you will be able to explain how `kube-apiserver`, `etcd` `resource
 
 ## Prerequisites
 
+For a first encounter with Pods, Deployments, and Services, start with [Kubernetes Foundations](../cloud-foundations/kubernetes/README.md). It follows a container image all the way to a running service and a rolling update.
+
 You should be comfortable with C# / ASP.NET Core (`IHostedService`, dependency injection, async/await, `HttpClient`) and distributed-systems fundamentals.
 Prior familiarity with Azure concepts helps, and chapters cross-link directly to [`../azure-essentials/`](../azure-essentials/) and [`../principal-software-engineer/`](../principal-software-engineer/) whenever deeper background is useful, though this book reads completely standalone.
 

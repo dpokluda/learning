@@ -23,6 +23,8 @@ Specifically, you will be able to design zone-redundant (`RPO = 0`) intra-region
 
 ## Prerequisites
 
+If these topics are new to you, start with the Cloud Foundations books on [Azure](../cloud-foundations/azure/README.md), [networking](../cloud-foundations/networking/README.md), or [identity](../cloud-foundations/identity/README.md).
+
 You should have senior-level backend or distributed-systems experience.
 Where a chapter builds on general distributed-systems theory (such as quorum replication, fencing tokens, envelope encryption, or cellular control/data plane separation), it links directly to the corresponding module in [`../principal-software-engineer/`](../principal-software-engineer/).
 
