@@ -10,16 +10,16 @@ You are the person during a severity-one incident who recognizes that retries wi
 And you are the technical leader who knows when a mathematically elegant design is too operationally expensive for the team to run, and can write the three-page decision record that aligns three sister organizations behind a simpler alternative.
 
 This book is organized as a single, continuous narrative across seven parts.
-It builds from the physics of networks, hardware latency, capacity math, clocks, and consensus (Part I), up through storage engines, indexing, sharding, and probabilistic sketches (Part II), into cloud networking, distributed identity and authorization, caching, resiliency, microservices, and domain modeling (Part III), across the seminal and cloud-native storage and streaming systems that proved these patterns at planet scale (Part IV), into Principal platform architecture, multi-tenant isolation, distributed observability/SLOs, and agentic AI systems (Part V), followed by in-memory algorithmic data structures and coding patterns for systems bottlenecks and coding interviews (Part VI), and finally into structured system design execution and Principal-level technical leadership (Part VII).
+It builds from the physics of networks, hardware latency, capacity math, clocks, and consensus (Part I), up through storage engines, indexing, sharding, and probabilistic sketches (Part II), into cloud networking, distributed identity and authorization, caching, resiliency, microservices, and domain modeling (Part III), across the seminal and cloud-native storage and streaming systems that proved these patterns at planet scale (Part IV), into cellular platform reliability, distributed observability/SLOs, and production AI/agentic systems (Part V), followed by in-memory algorithmic data structures and coding patterns for systems bottlenecks and coding interviews (Part VI), and finally into structured end-to-end system design execution (Part VII).
 
 ## Who this book assumes you are
 
 You are an experienced senior, Staff, or Principal engineer (or a senior engineer preparing to interview and operate at that scope) targeting **distributed systems, cloud infrastructure, or large-scale backend platform roles**.
 You have written production code, debugged live incidents, and worked with relational databases, caches, queues, and cloud infrastructure.
 
-**A note on programming language:** This book does **not** assume or target a `.NET` career track.
-Every protocol, architecture pattern, and trade-off applies equally to `Go`, `Rust`, `Java`, `C++`, `Python`, and `C#` environments.
-We use dependency-free C# for inline code invariants and for the local [`PrincipalEngineerDrills`](./exercises/PrincipalEngineerDrills/) test suite purely because it reads cleanly to any engineer familiar with a statically typed language and executes offline in milliseconds with zero containers or external infrastructure.
+**Language & cloud scope:** Every protocol, architecture pattern, and trade-off applies across `C# / .NET`, `Go`, `Rust`, `Java`, `C++`, and `Python`.
+Architecture chapters stay free of boilerplate code, while the data-structure chapters (`23`–`25`) and the optional [`PrincipalEngineerDrills`](./exercises/PrincipalEngineerDrills/) test suite use plain, dependency-free C#.
+For concrete Microsoft Azure service trade-offs (`Entra ID`, `Key Vault`, `AKS / Container Apps`, `Cosmos DB`, `Event Hubs / Service Bus`, and `Deployment Stamps`), pair this book with [`../azure-essentials/`](../azure-essentials/).
 
 You do not need prior familiarity with formal distributed systems proofs.
 Whenever a module introduces a formal result (such as the FLP impossibility theorem, the `R + W > N` quorum intersection inequality, the false-positive derivation of a Bloom filter, Zanzibar causal zookies, or the leader completeness invariant in Raft), it builds the operational intuition first, shows the concrete failure case that motivates the math, and then states the formal rule clearly.
@@ -62,13 +62,13 @@ Halve the numbers if you only read the chapters.
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
 | [11](./11-networking-proxies-and-realtime-protocols.md) | Networking, proxies, and real-time protocols | TLS 1.2/1.3 handshakes, forward/reverse proxies, L4/L7 load balancing, short/long polling, SSE, WebSockets, and gRPC | 2.25 h |
-| [12](./12-distributed-identity-authorization-and-cryptography.md) | Distributed identity, authorization, and cryptography | OIDC/SPIFFE workload identity, statically stable JWT/JWKS verification, Google Zanzibar (`ReBAC`) zookies, and KMS envelope encryption | 2.75 h |
+| [12](./12-distributed-identity-authorization-and-cryptography.md) | Distributed identity, authorization, and cryptography | Secretless workload identity, stateless JWT/JWKS guardrails, Google Zanzibar (`ReBAC`) zookies, and KMS envelope encryption | 2.0 h |
 | [13](./13-caching-architectures-and-failure-modes.md) | Caching architectures and failure modes | Cache-aside, read/write-through, write-around, write-back, LRU/LFU/TinyLFU, stampedes, penetration, and avalanches | 2.5 h |
-| [14](./14-rate-limiting-throttling-and-resiliency.md) | Rate limiting, throttling, and resiliency | Token/leaky bucket, fixed/sliding windows, distributed Redis limiters, exponential backoff + jitter, circuit breakers, bulkheads | 2.75 h |
+| [14](./14-rate-limiting-throttling-and-resiliency.md) | Rate limiting, throttling, and resiliency | Token/leaky bucket, fixed/sliding windows, distributed Redis limiters, backoff + jitter, circuit breakers, bulkheads, shuffle sharding, fair queuing | 2.75 h |
 | [15](./15-microservices-messaging-and-event-driven-architecture.md) | Microservices, messaging, and event-driven architecture | Sync vs async messaging, observe vs consume, pattern-matched routing, outbox, sagas, CQRS, event sourcing, convoy/claim-check | 3.0 h |
 | [16](./16-domain-driven-design-and-software-architecture-patterns.md) | Domain-Driven Design and software architecture patterns | SOLID boundaries, GoF in services, Fowler domain logic, DDD bounded contexts & aggregates, Strangler Fig, ACL, BFF, Geode, data residency | 2.5 h |
 
-**Part III subtotal: 15.75 hours.**
+**Part III subtotal: 15.0 hours.**
 
 ### Part IV: Seminal and Cloud-Native Distributed Systems Case Studies
 
@@ -80,55 +80,53 @@ Halve the numbers if you only read the chapters.
 
 **Part IV subtotal: 8.75 hours.**
 
-### Part V: Principal Platform Architecture, Multi-Tenancy, Observability, and Production AI
+### Part V: Platform Reliability, Observability, and Production AI
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [20](./20-control-plane-vs-data-plane-and-cell-architectures.md) | Control plane vs data plane and cell-based architectures | Static stability, zero-dependency stamp caches (snapshot + delta queue), cell routing, shuffle sharding, canary rings, kill-switches, and `HTTP 202` OpenAPI SDKs | 3.0 h |
-| [21](./21-multi-tenant-isolation-and-noisy-neighbor-economics.md) | Multi-tenant isolation and noisy-neighbor economics | Pool vs silo vs Customer-Hosted (`BYOA / MRG`) isolation, multi-tenant fan-out I/O amplification, Claim-Check batch coalescing, and Deficit Round-Robin | 2.75 h |
-| [22](./22-observability-distributed-tracing-and-slo-engineering.md) | Observability, distributed tracing, and SLO engineering | High-cardinality TSDB trap vs wide columnar events, `W3C TraceContext`, head vs tail-based sampling, SLIs/SLOs, and multi-window burn-rate alerting | 2.5 h |
-| [23](./23-production-ai-and-agentic-engineering-systems.md) | Production AI and agentic engineering systems | Model Context Protocol (`MCP`), agent-ready knowledge bases, hybrid `BM25 + Vector + Graph` RRF retrieval, and spec-driven worktree agents | 2.5 h |
+| [20](./20-control-plane-vs-data-plane-and-cell-architectures.md) | Control plane vs data plane and cell-based architectures | Static stability, cell-local snapshot + change-stream hydration, cell routing, shuffle sharding, progressive rings, and `HTTP 202` LRO APIs | 2.0 h |
+| [21](./21-observability-distributed-tracing-and-slo-engineering.md) | Observability, distributed tracing, and SLO engineering | High-cardinality TSDB trap vs wide columnar events, percentile sketches, `W3C TraceContext`, tail sampling, SLIs/SLOs, and multi-window burn-rate alerts | 2.0 h |
+| [22](./22-production-ai-and-agentic-systems.md) | Production AI and agentic systems | `TPM` economics & prefix caching, hybrid `BM25 + Vector` RRF retrieval & reranking, `MCP`, prompt-injection guardrails, and agent workflows | 2.25 h |
 
-**Part V subtotal: 10.75 hours.**
+**Part V subtotal: 6.25 hours.**
 
 ### Part VI: Algorithms and Data Structures for Systems and Coding Loops
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [24](./24-trees-tries-and-spatial-indexing.md) | Trees, tries, skip lists, and spatial indexing | BST, AVL rotations, Red-Black invariants, Skip Lists, contiguous vs node ordered layouts, Prefix/Radix tries, and Quad-Trees/Geohashes/R-Trees | 2.75 h |
-| [25](./25-hash-tables-heaps-and-graphs.md) | Hash tables, ring buffers, heaps, sorting, and graphs | Chaining vs Robin Hood/SipHash, Circular Ring Buffers, binary/4-ary heaps, IntroSort & external merge sorts, BFS/DFS, Dijkstra, and topological sort | 2.75 h |
-| [26](./26-dynamic-programming-greedy-and-coding-patterns.md) | Dynamic programming, greedy algorithms, and coding patterns | Memoization vs tabulation, greedy choice proofs (including Prim's/Kruskal's MST), and the 20 essential coding patterns | 3.0 h |
+| [23](./23-trees-tries-and-spatial-indexing.md) | Trees, tries, skip lists, and spatial indexing | BST, AVL rotations, Red-Black invariants, Skip Lists, contiguous vs node ordered layouts, Prefix/Radix tries, and Quad-Trees/Geohashes/R-Trees | 2.75 h |
+| [24](./24-hash-tables-heaps-and-graphs.md) | Hash tables, ring buffers, heaps, sorting, and graphs | Chaining vs Robin Hood/SipHash, Circular Ring Buffers, binary/4-ary heaps, IntroSort & external merge sorts, BFS/DFS, Dijkstra, and topological sort | 2.75 h |
+| [25](./25-dynamic-programming-greedy-and-coding-patterns.md) | Dynamic programming, greedy algorithms, and coding patterns | Memoization vs tabulation, greedy choice proofs (including Prim's/Kruskal's MST), and the 20 essential coding patterns | 3.0 h |
 
 **Part VI subtotal: 8.5 hours.**
 
-### Part VII: Principal Engineering Leadership, System Design, and Behavioral Execution
+### Part VII: System Design Methodology and Architecture Reviews
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [27](./27-system-design-methodology-and-architecture-reviews.md) | System design methodology and architecture reviews | Step-by-step Principal system design framework, depth vs breadth scoping, tier deep-dives, and complete worked design of Atlas | 3.0 h |
-| [28](./28-principal-leadership-and-behavioral-execution.md) | Principal leadership and behavioral execution | Technical strategy, monolith decomposition, cross-org convergence, 60-second pitch, 8 Principal STAR case studies, and reverse interviewing | 2.5 h |
+| [26](./26-system-design-methodology-and-architecture-reviews.md) | System design methodology and architecture reviews | Step-by-step Principal system design framework, depth vs breadth scoping, tier deep-dives, and complete worked design of Atlas | 3.0 h |
 
-**Part VII subtotal: 5.5 hours.**
+**Part VII subtotal: 3.0 hours.**
 
 ### Reference
 
 | # | Module | Core focus | Time |
 | --- | --- | --- | --- |
-| [29](./29-reference.md) | Reference: glossary, formulas, pattern tables, and bibliography | Alphabetical glossary, latency and capacity cheat sheet, pattern decision matrices, failure-mode index, and full bibliography | N/A |
+| [27](./27-reference.md) | Reference: glossary, formulas, pattern tables, and bibliography | Alphabetical glossary, latency and capacity cheat sheet, pattern decision matrices, failure-mode index, and full bibliography | N/A |
 
-**Total: 76.25 hours (roughly 75 to 80 hours of active study).**
+**Total: 68.5 hours (roughly 65 to 70 hours with all exercises, or ~30 to 35 hours reading only).**
 
 ## If you only have thirty minutes
 
 If you have half an hour before a design review or interview loop and want the highest-leverage orientation possible:
 1. Read the **Core Vocabulary** table at the bottom of this file (5 minutes).
 2. Read the `## Before you move on` recaps at the end of [Module 05 (Consensus, Leases, and Split-Brain)](./05-consensus-leases-and-split-brain.md), [Module 06 (Consistency and Isolation)](./06-consistency-and-transaction-isolation-models.md), [Module 07 (WAL and Storage Engines)](./07-write-ahead-logs-and-storage-engines.md), [Module 12 (Distributed Identity and Zanzibar)](./12-distributed-identity-authorization-and-cryptography.md), and [Module 20 (Control Plane vs Data Plane and Cells)](./20-control-plane-vs-data-plane-and-cell-architectures.md) (10 minutes).
-3. Skim the worked architecture walkthrough and trade-off defense table in [Module 27](./27-system-design-methodology-and-architecture-reviews.md) and the formula cheat sheet in [Module 29](./29-reference.md) (15 minutes).
+3. Skim the worked architecture walkthrough and trade-off defense table in [Module 26](./26-system-design-methodology-and-architecture-reviews.md) and the formula cheat sheet in [Module 27](./27-reference.md) (15 minutes).
 
 ## The running example: the Atlas platform
 
 Abstract trade-offs only stick when they land on a concrete system with real operational teeth.
-Throughout all twenty-eight teaching modules, we thread a single running system called **Atlas**: a globally distributed, multi-tenant fleet configuration, telemetry ingestion, firmware rollout, and feature-experimentation platform serving **500 million connected edge and IoT devices** across North America, Europe, and Asia.
+Throughout the twenty-six teaching modules, we thread a single running system called **Atlas**: a globally distributed, multi-tenant fleet configuration, telemetry ingestion, firmware rollout, and feature-experimentation platform serving **500 million connected edge and IoT devices** across North America, Europe, and Asia.
 
 Atlas has four properties that force every major problem in this book to surface naturally:
 1. **Extreme scale with spiky traffic**: Half a billion devices send periodic health heartbeats (roughly 1.5 million writes per second baseline) and simultaneously pull configuration bundles and 200 MB firmware payloads whenever a critical security rollout is published (a "Patch Tuesday" thunderherd).
@@ -136,7 +134,7 @@ Atlas has four properties that force every major problem in this book to surface
 3. **Strict multi-tenant data residency and privacy**: European tenants require all customer-identifiable metadata and device logs to remain physically inside EU regions under GDPR, even when global operational dashboards aggregate anonymized fleet health.
 4. **Rich algorithmic and domain rules**: Determining which update or multivariate ML experiment applies to a connecting device requires evaluating applicability expressions, prefix-matching firmware versions in a trie, querying regional device density in a spatial Quad-Tree, and resolving package dependency DAGs via topological sort.
 
-Every module shows how its concepts apply directly to a subsystem of Atlas, and [Module 27](./27-system-design-methodology-and-architecture-reviews.md) brings all of those subsystems together into a complete end-to-end architecture review.
+Every module shows how its concepts apply directly to a subsystem of Atlas, and [Module 26](./26-system-design-methodology-and-architecture-reviews.md) brings all of those subsystems together into a complete end-to-end architecture review.
 
 ## Source tiers and what to trust
 
@@ -171,6 +169,6 @@ Before diving into Module 01, anchor these ten distinctions in your head; we wil
 
 Do not read this book passively.
 When a module walks through a four-step race condition (such as why a Cache-Aside read followed by a concurrent database update leaves the cache permanently stale, or why `R + W > N` with last-write-wins timestamps loses acknowledged writes), trace the timeline on paper until you can reproduce the failure without looking at the diagram.
-When you finish a module, close the file, open [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md), write out your answers to the six Part A questions, and implement the Part B C# drill in [`exercises/PrincipalEngineerDrills/`](./exercises/PrincipalEngineerDrills/).
+When you finish a module, close the file, open [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md) to test your recall on the six Part A questions, and optionally implement the Part B C# drill in [`exercises/PrincipalEngineerDrills/`](./exercises/PrincipalEngineerDrills/).
 
 Begin with [Module 01: Distributed Systems Models and Failure Modes](./01-distributed-systems-models-and-failure-modes.md).

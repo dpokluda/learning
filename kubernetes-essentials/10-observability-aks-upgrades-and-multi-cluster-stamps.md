@@ -8,7 +8,7 @@ Three day-two questions show up in nearly every Principal architecture review:
 
 This final teaching module answers all three and synthesizes our complete **`Meridian`** architecture across Modules 01 through 10.
 
-> **Prerequisites & related fundamentals:** Builds on [Module 01](./01-architecture-control-plane-and-reconciliation.md), [Module 02](./02-containers-cgroups-and-dotnet-runtime-mechanics.md), and [Module 08](./08-packaging-gitops-and-progressive-delivery.md); see [`../principal-software-engineer/Module 20`](../principal-software-engineer/20-control-plane-vs-data-plane-and-cell-architectures.md), [`Module 22`](../principal-software-engineer/22-observability-distributed-tracing-and-slo-engineering.md), and [`../azure-essentials/Module 08`](../azure-essentials/08-deployment-stamps-safe-rollouts-and-observability.md).
+> **Prerequisites & related fundamentals:** Builds on [Module 01](./01-architecture-control-plane-and-reconciliation.md), [Module 02](./02-containers-cgroups-and-dotnet-runtime-mechanics.md), and [Module 08](./08-packaging-gitops-and-progressive-delivery.md); see [`../principal-software-engineer/Module 20`](../principal-software-engineer/20-control-plane-vs-data-plane-and-cell-architectures.md), [`Module 21`](../principal-software-engineer/21-observability-distributed-tracing-and-slo-engineering.md), and [`../azure-essentials/Module 08`](../azure-essentials/08-deployment-stamps-safe-rollouts-and-observability.md).
 
 ---
 

@@ -1,11 +1,11 @@
-# 25: Hash Tables, Ring Buffers, Heaps, Sorting, and Graphs
+# 24: Hash Tables, Ring Buffers, Heaps, Sorting, and Graphs
 
-If trees (Module 24) are the masters of ordered ranges and hierarchies, **Hash Tables**, **Ring Buffers**, **Heaps**, and **Graphs** are the masters of constant-time lookup, bounded queuing, priority scheduling, and arbitrary network relationships.
+If trees (Module 23) are the masters of ordered ranges and hierarchies, **Hash Tables**, **Ring Buffers**, **Heaps**, and **Graphs** are the masters of constant-time lookup, bounded queuing, priority scheduling, and arbitrary network relationships.
 Every day in production, backend services across Go, Rust, Java, C++, and C# rely on hash maps, concurrent maps, bounded ring-buffer channels, $d$-ary priority queues, hybrid in-memory sorts, and dependency graphs.
 Yet under adversarial or high-scale workloads, naive assumptions about these structures break down: an unseeded hash table degrades from $O(1)$ to $O(N)$ per insert during a hash-flooding denial-of-service attack; boxing or substring allocations on hot-path map lookups trigger garbage-collection pauses; sorting a 5 TB dataset in memory crashes with out-of-memory errors unless you switch to external $K$-way merge sort; and a subtle circular dependency in a deployment manifest hangs the orchestrator forever unless caught by a three-color cycle detector or Kahn's topological sort.
 This module examines the internal memory layouts, invariants, concrete runtime implementations (using `.NET` alongside `Rust`/`C++`/`Java` as production case studies), and scale trade-offs of **Hash Tables**, **Circular Ring Buffers**, **Heaps**, **Production Sorting**, and **Graphs**.
 
-> **Prerequisite:** [Module 02: Capacity Planning and Asymptotic Analysis](./02-capacity-planning-and-asymptotic-analysis.md) and [Module 24: Trees, Tries, and Spatial Indexing](./24-trees-tries-and-spatial-indexing.md).
+> **Prerequisite:** [Module 02: Capacity Planning and Asymptotic Analysis](./02-capacity-planning-and-asymptotic-analysis.md) and [Module 23: Trees, Tries, and Spatial Indexing](./23-trees-tries-and-spatial-indexing.md).
 
 ---
 
@@ -328,7 +328,7 @@ In **Atlas**, these data structures power three critical control-plane engines:
 For sorting, **Insertion Sort** handles small or nearly-sorted slices in L1 cache, **IntroSort** (`QuickSort + HeapSort + InsertionSort`) provides fast $O(N \log N)$ general in-memory sorting, **Merge Sort** preserves stability, and **External $K$-Way Merge Sort** sorts multi-terabyte datasets in bounded RAM.
 On **Graphs**, **BFS** finds unweighted shortest paths, **3-color DFS** and **Kahn's In-Degree Queue** detect directed cycles and compute **Topological Sorts**, **Dijkstra / A\*** find non-negative weighted shortest paths, and **Union-Find** tracks dynamic connectivity in $O(\alpha(N))$ time.
 
-To test your understanding before moving to Module 26, analyze this changed case: suppose an engineer writes a directed cycle detector using standard DFS with a **single boolean `bool[] visited` array** (marking `visited[u] = true` when entering `u`, and returning `hasCycle = true` whenever an outgoing edge from `u` points to any neighbor `v` where `visited[v] == true`).
+To test your understanding before moving to Module 25, analyze this changed case: suppose an engineer writes a directed cycle detector using standard DFS with a **single boolean `bool[] visited` array** (marking `visited[u] = true` when entering `u`, and returning `hasCycle = true` whenever an outgoing edge from `u` points to any neighbor `v` where `visited[v] == true`).
 Construct a 3-node Directed Acyclic Graph (`DAG`) where that algorithm **falsely reports a cycle**, and explain why distinguishing **`Visiting (On Current Recursion Stack)`** from **`Visited (Already Completed Backtracking)`** is mandatory for directed graphs.
 If you cannot sketch that 3-node diamond/triangle DAG (`A -> B`, `A -> C`, `B -> C`) in ten seconds, review **Section 4** before continuing.
 

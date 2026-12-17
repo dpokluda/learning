@@ -1,8 +1,8 @@
-# Answer Book: Sections 01 to 28
+# Answer Book: Sections 01 to 26
 
 > **Spoilers ahead.** Everything in this file is a complete worked answer.
-> Attempt the Part A written questionnaire and the Part B C# coding exercise in [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) from memory first before opening this file.
-> Every Part B C# solution in this book is the exact, compile-verified code in [`PrincipalEngineerDrills/`](./PrincipalEngineerDrills/) (`65` passing unit tests, zero warnings).
+> Attempt the Part A questionnaire and (optionally) the Part B C# coding exercise in [`EXERCISE-COMPANION.md`](./EXERCISE-COMPANION.md) from memory first before opening this file.
+> Every Part B C# solution in this book is the exact, compile-verified code in [`PrincipalEngineerDrills/`](./PrincipalEngineerDrills/) (`62` passing unit tests, zero warnings).
 
 **Jump to Section:**
 [01](#section-01-distributed-systems-models-and-failure-modes) ·
@@ -25,14 +25,12 @@
 [18](#section-18-wide-column-and-dynamo-family-stores-bigtable-dynamo-and-cassandra) ·
 [19](#section-19-distributed-streaming-and-log-centric-systems-kafka) ·
 [20](#section-20-control-plane-vs-data-plane-and-cell-based-architectures) ·
-[21](#section-21-multi-tenant-isolation-and-noisy-neighbor-economics) ·
-[22](#section-22-observability-distributed-tracing-and-slo-engineering) ·
-[23](#section-23-production-ai-and-agentic-engineering-systems) ·
-[24](#section-24-trees-tries-and-spatial-indexing) ·
-[25](#section-25-hash-tables-heaps-and-graphs) ·
-[26](#section-26-dynamic-programming-greedy-algorithms-and-coding-patterns) ·
-[27](#section-27-system-design-methodology-and-architecture-reviews) ·
-[28](#section-28-principal-leadership-and-behavioral-execution)
+[21](#section-21-observability-distributed-tracing-and-slo-engineering) ·
+[22](#section-22-production-ai-and-agentic-systems) ·
+[23](#section-23-trees-tries-and-spatial-indexing) ·
+[24](#section-24-hash-tables-heaps-and-graphs) ·
+[25](#section-25-dynamic-programming-greedy-algorithms-and-coding-patterns) ·
+[26](#section-26-system-design-methodology-and-architecture-reviews)
 
 ---
 
@@ -2025,7 +2023,7 @@ file sealed class SseStreamBuffer
 
 ### Part A: Worked Questionnaire Answers
 
-1. **Platform-Attested Workload Identity (`OIDC` and `SPIFFE`).** Instead of injecting long-lived static secrets into environment variables, a local host agent (`SPIRE Agent` / `kubelet` / cloud metadata agent) attests the running container's kernel process identity and issues a short-lived `X.509-SVID` or signed `OIDC` JWT (`spiffe://trust-domain/ns/.../sa/...`). The workload exchanges that token via OIDC federation with the target cloud STS for short-lived scoped access (`AWS IAM Roles for Service Accounts`, `Azure Managed Identity / Workload Identity Federation`, `GCP Workload Identity`).
+1. **Platform-Attested Workload Identity (`OIDC`, `Managed Identities`, and `SPIFFE`).** Instead of injecting long-lived static secrets into environment variables, a local host agent (`kubelet`, `IMDS`, or `SPIRE`) attests the running container's identity and issues a short-lived `X.509-SVID` or signed `OIDC` JWT. The SDK exchanges that assertion with the target STS for a scoped access token, caches it in process memory, and refreshes it proactively in the background (`RefreshOn`) well before expiration so running services survive transient `IdP` blips.
 2. **Opaque Tokens vs Stateless `JWT / JWKS` and Static Stability.** Opaque tokens require a synchronous lookup against a central session store on every request (easy revocation, poor latency and availability). Signed `JWT`s verify locally in RAM using cached `JWKS` public keys. Four mandatory guardrails: (1) cache `JWKS` keys with long stale-if-error grace windows and rate-limited `kid` refreshes so an `IdP` outage never breaks the Data Plane; (2) enforce an explicit asymmetric `alg` allowlist (`ES256`, `RS256`); (3) validate `iss`, `aud`, `exp`, and `nbf`; and (4) pair short `5-15m` token TTLs with an asynchronously pushed revocation bitset.
 3. **Confused Deputy and `RFC 8693` Token Exchange.** If Service A and Service B share the same `IdP` and Service B fails to check `aud == "service-b"`, a caller holding a valid token minted for low-privilege Service A can replay it against high-privilege Service B. Strict per-service `aud` validation plus `RFC 8693` On-Behalf-Of (`OBO`) token exchange scopes every hop's token to its exact target audience.
 4. **`RBAC`, `ABAC`, Zanzibar `ReBAC`, and the New Enemy Problem.** `RBAC` assigns coarse roles; `ABAC` evaluates attribute predicates; `ReBAC` (Google Zanzibar) models permissions as uniform `object#relation@subject` graph tuples. Under eventual consistency, if Alice removes Bob from `group:sre` at `t1` and creates confidential `doc:incident-9` visible to `group:sre` at `t2`, Bob can hit a lagging AuthZ replica still holding `t0 < t1` group state and read a resource created *after* his access was revoked (**New Enemy**).
@@ -2461,7 +2459,7 @@ file sealed class LeaseProtectedCache
 3. **Token Bucket lazy refill and atomic Redis Lua.** On request arrival at $t_{\text{now}}$, $\text{tokens} \leftarrow \min(B, \text{tokens} + (t_{\text{now}} - t_{\text{last}}) \times r)$. In a distributed Redis limiter, reading the token count in C# and then writing the decremented count in a second command creates a race condition when 20 gateway pods check the same tenant simultaneously; executing the read, refill math, and decrement inside a single **Redis Lua script (`EVALSHA`)** runs atomically on Redis's single-threaded event loop.
 4. **Exponential Backoff with Full Jitter and Retry Budgets.** Deterministic backoff (`1s, 2s, 4s`) causes thousands of clients that failed during the same 1-second blip to wake up at the exact same millisecond and hammer the recovering service in synchronized waves. **Full Jitter** ($\text{Random}(0, \min(T_{\max}, T_{\text{base}} \cdot 2^{\text{attempt}}))$) spreads retries uniformly across the window, and a **10% Retry Budget** (token bucket where normal requests add `0.1` tokens and retries cost `1.0` token) caps total retry amplification at $\le 10\%$.
 5. **Circuit Breaker state machine.** Starts **Closed** (requests pass through; sliding window counts failures). When failure rate crosses threshold, transitions to **Open** (fails fast in `0 ms` for `breakDuration`). When `breakDuration` elapses, transitions to **Half-Open** (admits a bounded number of probe requests: if probes succeed, resets to **Closed**; if any probe fails, trips immediately back to **Open**).
-6. **Bulkheads, Shuffle Sharding, and Liveness vs Readiness probes.** **Bulkheads** isolate thread/connection pools per dependency. **Shuffle Sharding** assigns each tenant a random subset of $k$ workers (e.g., 4 out of 100, giving $\binom{100}{4} \approx 3.9\text{M}$ combinations) so a poisonous tenant crashing its 4 workers leaves $99.99997\%$ of other tenants unaffected. A Kubernetes **Liveness Probe** must never check a downstream DB because a temporary DB slowdown would cause Kubernetes to kill and restart all application pods at once; use **Readiness Probes** to remove pods from load-balancer rotation instead.
+6. **Bulkheads, Pool vs Silo, Shuffle Sharding, Deficit Round-Robin, and Liveness vs Readiness probes.** **Bulkheads** isolate thread/connection pools per dependency; multi-tenant systems trade off **Shared Pools** (lowest unit cost) against **Dedicated Silos** (hard isolation). **Shuffle Sharding** assigns each pooled tenant $k = 4$ workers out of $100$ ($\binom{100}{4} \approx 3.9\text{M}$ virtual shards) so a poison-pill tenant crashing its 4 workers leaves $99.99997\%$ of co-tenants healthy, while **Deficit Round-Robin (`DRR`)** grants each active tenant queue a credit `Quantum` per round to prevent Head-of-Line starvation in shared background queues. A Kubernetes **Liveness Probe** must never check a downstream DB because a temporary DB slowdown would cause Kubernetes to kill and restart all application pods at once; use **Readiness Probes** to remove pods from load-balancer rotation instead.
 
 ### Part B: Worked C# Solution (`Chapter14.cs`)
 
@@ -2521,6 +2519,28 @@ public sealed class Chapter14
 
         breaker.RecordResult(succeeded: true, nowMs: 5_510);
         Assert.AreEqual(CircuitState.Closed, breaker.State);
+    }
+
+    [TestMethod]
+    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
+    {
+        DeficitRoundRobinScheduler<string> scheduler = new DeficitRoundRobinScheduler<string>();
+        scheduler.RegisterTenant("mega-tenant", weightQuantum: 100);
+        scheduler.RegisterTenant("small-tenant", weightQuantum: 100);
+
+        for (int i = 0; i < 50; i++)
+        {
+            scheduler.Enqueue("mega-tenant", $"mega-job-{i}", workCost: 100);
+        }
+
+        scheduler.Enqueue("small-tenant", "urgent-job", workCost: 100);
+
+        Assert.IsTrue(scheduler.TryDequeueNext(out string? firstTenant, out _));
+        Assert.AreEqual("mega-tenant", firstTenant);
+
+        Assert.IsTrue(scheduler.TryDequeueNext(out string? secondTenant, out string? secondPayload));
+        Assert.AreEqual("small-tenant", secondTenant);
+        Assert.AreEqual("urgent-job", secondPayload);
     }
 }
 
@@ -2649,6 +2669,83 @@ file sealed class CircuitBreakerStateMachine
             State = CircuitState.Open;
             _openedAtMs = nowMs;
         }
+    }
+}
+
+file sealed class DeficitRoundRobinScheduler<TPayload>
+{
+    private sealed class TenantQueue
+    {
+        public string TenantId { get; }
+        public int Quantum { get; }
+        public int Deficit { get; set; }
+        public Queue<(TPayload Item, int Cost)> Items { get; } = new Queue<(TPayload, int)>();
+
+        public TenantQueue(string tenantId, int quantum)
+        {
+            TenantId = tenantId;
+            Quantum = quantum;
+        }
+    }
+
+    private readonly Dictionary<string, TenantQueue> _queues = new Dictionary<string, TenantQueue>(StringComparer.Ordinal);
+    private readonly Queue<TenantQueue> _activeList = new Queue<TenantQueue>();
+
+    public void RegisterTenant(string tenantId, int weightQuantum)
+    {
+        _queues[tenantId] = new TenantQueue(tenantId, weightQuantum);
+    }
+
+    public void Enqueue(string tenantId, TPayload item, int workCost)
+    {
+        TenantQueue q = _queues[tenantId];
+        bool wasEmpty = q.Items.Count == 0;
+        q.Items.Enqueue((item, workCost));
+        if (wasEmpty)
+        {
+            _activeList.Enqueue(q);
+        }
+    }
+
+    public bool TryDequeueNext(out string? tenantId, out TPayload? item)
+    {
+        int activeCount = _activeList.Count;
+        for (int checkedQueues = 0; checkedQueues < activeCount; checkedQueues++)
+        {
+            TenantQueue current = _activeList.Dequeue();
+            current.Deficit += current.Quantum;
+
+            if (current.Items.TryPeek(out (TPayload Item, int Cost) head) && head.Cost <= current.Deficit)
+            {
+                current.Items.Dequeue();
+                current.Deficit -= head.Cost;
+                if (current.Items.Count > 0)
+                {
+                    _activeList.Enqueue(current);
+                }
+                else
+                {
+                    current.Deficit = 0;
+                }
+
+                tenantId = current.TenantId;
+                item = head.Item;
+                return true;
+            }
+
+            if (current.Items.Count > 0)
+            {
+                _activeList.Enqueue(current);
+            }
+            else
+            {
+                current.Deficit = 0;
+            }
+        }
+
+        tenantId = null;
+        item = default;
+        return false;
     }
 }
 ```
@@ -3417,12 +3514,12 @@ file static class KafkaConsumerGroupAssignor
 
 ### Part A: Worked Questionnaire Answers
 
-1. **Control Plane vs Data Plane and the Multiplication Rule.** The **Control Plane** handles low-QPS (`10-5,000 RPS`), strongly consistent (`PC/EC`) CRUD, policy authoring, and orchestration at a `99.9%` SLA. The **Data Plane** handles high-QPS (`100K-10M+ RPS`), ultra-low-latency (`PA/EL`) runtime execution at a `99.999%` SLA. Because sequential dependency availability multiplies ($A_{\text{total}} = \prod a_i$), a `99.999%` Data Plane that makes a synchronous hot-path call to a `99.9%` Control Plane drops its effective availability to at most `99.9%`.
-2. **Static Stability and hidden coupling.** A Data Plane is **statically stable** if it continues operating at 100% capacity using already-held local state when the Control Plane is completely unreachable. Three hidden couplings that violate static stability are: (1) falling back to a Control Plane HTTP call on a local cache miss or pod restart, (2) checking a central Control Plane feature-flag service on the request path, and (3) relying on the Control Plane to renew short-lived runtime credentials every few minutes.
-3. **Zero-Dependency Stamp Data Plane pattern.** The Control Plane periodically compacts active policies into an immutable **Baseline Snapshot Blob** (`snapshot-v10400`) in stamp-local object storage and streams real-time mutations into a **stamp-local Incremental Change Queue** (`delta-v10401...`). A booting Data Plane pod reads the local baseline snapshot, replays local queue deltas with `SequenceVersion > SnapshotVersion`, pre-compiles the rules, and publishes the catalog via an atomic reference swap.
-4. **Why both monotonicity guards are mandatory during hydration.** Because snapshot writing and queue delivery are asynchronous, the queue contains historical events (`v <= SnapshotVersion`) already folded into the snapshot, and queue retries can deliver older events out of order after newer events. Checking both `delta.SequenceVersion <= baselineSnapshot.SnapshotVersion` and `existing.Version >= delta.SequenceVersion` guarantees idempotent, monotonic convergence.
-5. **Cell-Based Architectures, Shuffle Sharding, and Safe Rollouts.** A **Cell (Deployment Stamp)** has (1) zero cross-cell runtime state sharing, (2) a fixed, load-tested maximum capacity ceiling, (3) one-cell-at-a-time canary progression, and (4) a thin stateless cell router. Assigning each tenant $k = 4$ workers out of $N = 100$ via **Shuffle Sharding** creates $\binom{100}{4} = 3{,}921{,}225$ virtual shards, reducing complete co-tenant overlap to $1 / 3{,}921{,}225 \approx 0.0000255\%$. Rollouts progress across concentric rings with dual bake-time and sample-size health gates, backed by an **out-of-band Emergency Kill-Switch** that halts discovery, download tokens, and pre-commit client checks in seconds.
-6. **Public REST API and Multi-Language SDK governance.** (1) Author explicit versioned **OpenAPI** contracts first (`?api-version=YYYY-MM-DD`); (2) require **`Idempotency-Key`** headers on mutating `POST`s; (3) return **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** for Long-Running Operations (`> 1-2s`); and (4) use opaque **continuation tokens** instead of `OFFSET/LIMIT`, generating idiomatic SDKs (`C#, Java, Python, Go, TypeScript`) with built-in retry, LRO polling, and async paging iterators.
+1. **Control Plane vs Data Plane and the Multiplication Rule.** The **Control Plane** handles low-QPS (`10-5,000 RPS`), strongly consistent (`PC/EC`) configuration CRUD and resource orchestration at a `99.9%` SLA. The **Data Plane** handles high-QPS (`100K-10M+ RPS`), ultra-low-latency (`PA/EL`) runtime execution at a `99.99%+` SLA. Because sequential dependency availability multiplies ($A_{\text{total}} = \prod a_i$), a `99.999%` Data Plane calling a `99.9%` Control Plane synchronously on the hot path drops its effective availability to at most `99.9%`.
+2. **Static Stability and hidden coupling.** A Data Plane is **statically stable** if it continues serving existing workloads at 100% capacity using already-held local state when the Control Plane is completely unreachable. Three hidden couplings that violate static stability are: (1) falling back to a Control Plane HTTP/DB call on a local cache miss or pod cold start, (2) querying a central Control Plane feature-flag service on the request path, and (3) blocking on synchronous credential renewal without proactive background refresh.
+3. **Cell-local Snapshots + Incremental Change Streams.** The Control Plane periodically writes a version-stamped **Baseline Snapshot** (`v10400`) into cell-local object storage and streams mutations via a Transactional Outbox into a **cell-local Incremental Change Stream** (`v10401...`). A booting Data Plane pod reads the local baseline snapshot, replays queued deltas with `SequenceVersion > SnapshotVersion`, and swaps an immutable in-memory reference atomically.
+4. **Why both monotonicity guards are mandatory during hydration.** Because snapshot compaction and stream delivery run asynchronously, the stream contains historical events (`v <= SnapshotVersion`) already folded into the snapshot, and retries can deliver older events out of order after newer events. Checking both `delta.SequenceVersion <= baselineSnapshot.SnapshotVersion` and `existing.Version >= delta.SequenceVersion` guarantees idempotent, monotonic convergence.
+5. **Cell-Based Architectures and Shuffle Sharding.** A **Cell (Deployment Stamp)** has (1) zero cross-cell runtime state sharing, (2) a fixed, load-tested maximum capacity ceiling (scale out by stamping new cells), (3) one-cell-at-a-time rollout progression, and (4) a thin stateless cell router. Assigning each tenant $k = 4$ workers out of $N = 100$ via **Shuffle Sharding** creates $\binom{100}{4} = 3{,}921{,}225$ virtual shards, reducing complete co-tenant overlap to $1 / 3{,}921{,}225 \approx 0.0000255\%$.
+6. **Progressive Rings and `HTTP 202` LROs.** Promotion gates must require **both** minimum bake time (exposing slow leaks) and minimum request volume (preventing quiet weekend promotions) plus healthy SLO burn rates. Slow Control Plane operations (`> 1-2s`) accept an **`Idempotency-Key`** and return **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** so clients poll cleanly without hitting HTTP timeouts or creating duplicate resources.
 
 ### Part B: Worked C# Solution (`Chapter20.cs`)
 
@@ -3433,32 +3530,31 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter20
 {
     [TestMethod]
-    public void Zero_dependency_stamp_cache_hydrates_snapshot_and_reconciles_overlapping_change_queue_deltas_monotonically()
+    public void Cell_local_state_cache_hydrates_snapshot_and_reconciles_overlapping_change_stream_deltas_monotonically()
     {
-        PolicySnapshot baseline = new PolicySnapshot(
+        ConfigSnapshot baseline = new ConfigSnapshot(
             SnapshotVersion: 500,
-            Rules:
+            Entries:
             [
-                new PolicyRule("pol-1", Version: 490, CompiledExpression: "sku == 'pro'"),
-                new PolicyRule("pol-2", Version: 500, CompiledExpression: "region == 'eu'")
+                new ConfigEntry("route-1", Version: 490, Value: "cell-a"),
+                new ConfigEntry("route-2", Version: 500, Value: "cell-b")
             ]);
 
-        // Out-of-order and overlapping queue events around snapshot boundary 500:
-        PolicyDeltaEvent[] deltas =
+        ConfigDeltaEvent[] deltas =
         [
-            new PolicyDeltaEvent(SequenceVersion: 498, DeltaOperation.Upsert, "pol-1", "stale-before-snapshot"),
-            new PolicyDeltaEvent(SequenceVersion: 502, DeltaOperation.Upsert, "pol-3", "os >= 10"),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-2", null),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-3", null) // Older than 502!
+            new ConfigDeltaEvent(SequenceVersion: 498, DeltaOperation.Upsert, "route-1", "stale-before-snapshot"),
+            new ConfigDeltaEvent(SequenceVersion: 502, DeltaOperation.Upsert, "route-3", "cell-c"),
+            new ConfigDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "route-2", null),
+            new ConfigDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "route-3", null)
         ];
 
-        StampDataPlaneCache stampCache = new StampDataPlaneCache();
-        stampCache.HydrateAndApplyDeltas(baseline, deltas);
+        CellLocalStateCache cellCache = new CellLocalStateCache();
+        cellCache.HydrateAndApplyDeltas(baseline, deltas);
 
-        Assert.AreEqual(502L, stampCache.CurrentCatalogVersion);
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-1", out PolicyRule? p1) && p1 is not null && p1.CompiledExpression == "sku == 'pro'");
-        Assert.IsFalse(stampCache.TryGetPolicy("pol-2", out _));
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-3", out PolicyRule? p3) && p3 is not null && p3.Version == 502);
+        Assert.AreEqual(502L, cellCache.CurrentVersion);
+        Assert.IsTrue(cellCache.TryGet("route-1", out ConfigEntry? r1) && r1 is not null && r1.Value == "cell-a");
+        Assert.IsFalse(cellCache.TryGet("route-2", out _));
+        Assert.IsTrue(cellCache.TryGet("route-3", out ConfigEntry? r3) && r3 is not null && r3.Version == 502);
     }
 
     [TestMethod]
@@ -3482,49 +3578,49 @@ file enum DeltaOperation : byte
     Delete = 2
 }
 
-file sealed record PolicyRule(string PolicyId, long Version, string CompiledExpression);
+file sealed record ConfigEntry(string Key, long Version, string Value);
 
-file sealed record PolicySnapshot(long SnapshotVersion, IReadOnlyList<PolicyRule> Rules);
+file sealed record ConfigSnapshot(long SnapshotVersion, IReadOnlyList<ConfigEntry> Entries);
 
-file sealed record PolicyDeltaEvent(
+file sealed record ConfigDeltaEvent(
     long SequenceVersion,
     DeltaOperation Operation,
-    string PolicyId,
-    string? CompiledExpression);
+    string Key,
+    string? Value);
 
-file sealed class StampDataPlaneCache
+file sealed class CellLocalStateCache
 {
-    private Dictionary<string, PolicyRule> _activeRules = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
+    private Dictionary<string, ConfigEntry> _activeEntries = new Dictionary<string, ConfigEntry>(StringComparer.Ordinal);
 
-    public long CurrentCatalogVersion { get; private set; }
+    public long CurrentVersion { get; private set; }
 
-    public bool TryGetPolicy(string policyId, out PolicyRule? rule)
+    public bool TryGet(string key, out ConfigEntry? entry)
     {
-        return _activeRules.TryGetValue(policyId, out rule);
+        return _activeEntries.TryGetValue(key, out entry);
     }
 
-    public void HydrateAndApplyDeltas(PolicySnapshot baselineSnapshot, IEnumerable<PolicyDeltaEvent> deltaQueue)
+    public void HydrateAndApplyDeltas(ConfigSnapshot baselineSnapshot, IEnumerable<ConfigDeltaEvent> deltaStream)
     {
-        Dictionary<string, PolicyRule> state = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
+        Dictionary<string, ConfigEntry> state = new Dictionary<string, ConfigEntry>(StringComparer.Ordinal);
         long highestVersion = baselineSnapshot.SnapshotVersion;
 
-        foreach (PolicyRule rule in baselineSnapshot.Rules)
+        foreach (ConfigEntry entry in baselineSnapshot.Entries)
         {
-            state[rule.PolicyId] = rule;
-            if (rule.Version > highestVersion)
+            state[entry.Key] = entry;
+            if (entry.Version > highestVersion)
             {
-                highestVersion = rule.Version;
+                highestVersion = entry.Version;
             }
         }
 
-        foreach (PolicyDeltaEvent delta in deltaQueue.OrderBy(static d => d.SequenceVersion))
+        foreach (ConfigDeltaEvent delta in deltaStream.OrderBy(static d => d.SequenceVersion))
         {
             if (delta.SequenceVersion <= baselineSnapshot.SnapshotVersion)
             {
                 continue;
             }
 
-            if (state.TryGetValue(delta.PolicyId, out PolicyRule? existing) &&
+            if (state.TryGetValue(delta.Key, out ConfigEntry? existing) &&
                 existing.Version >= delta.SequenceVersion)
             {
                 continue;
@@ -3532,11 +3628,11 @@ file sealed class StampDataPlaneCache
 
             if (delta.Operation == DeltaOperation.Delete)
             {
-                state.Remove(delta.PolicyId);
+                state.Remove(delta.Key);
             }
-            else if (delta.Operation == DeltaOperation.Upsert && delta.CompiledExpression is not null)
+            else if (delta.Operation == DeltaOperation.Upsert && delta.Value is not null)
             {
-                state[delta.PolicyId] = new PolicyRule(delta.PolicyId, delta.SequenceVersion, delta.CompiledExpression);
+                state[delta.Key] = new ConfigEntry(delta.Key, delta.SequenceVersion, delta.Value);
             }
 
             if (delta.SequenceVersion > highestVersion)
@@ -3545,8 +3641,8 @@ file sealed class StampDataPlaneCache
             }
         }
 
-        _activeRules = state;
-        CurrentCatalogVersion = highestVersion;
+        _activeEntries = state;
+        CurrentVersion = highestVersion;
     }
 }
 
@@ -3594,16 +3690,16 @@ file static class ShuffleShardAllocator
 
 ---
 
-## Section 21: Multi-Tenant Isolation and Noisy-Neighbor Economics
+## Section 21: Observability, Distributed Tracing, and SLO Engineering
 
 ### Part A: Worked Questionnaire Answers
 
-1. **The Four-Tier Multi-Tenancy Isolation Spectrum.** (1) **Shared Pool**: shared compute and shared DB tables partitioned logically by `TenantId` (lowest COGS, highest noisy-neighbor risk); (2) **Pod/Stamp-Partitioned**: shared cell compute with dedicated DB shards/topics for large tenants; (3) **Provider-Hosted Silo**: dedicated cluster per customer inside the SaaS provider's cloud subscription; and (4) **Customer-Hosted (`BYOA / Managed Resource Group`)**: SaaS Control Plane orchestrates Data Plane compute and storage provisioned directly inside the **customer's own cloud account/subscription**.
-2. **Why Customer-Hosted (`BYOA / MRG`) solves sovereignty, noisy neighbors, and COGS.** Customer data and compliance logs remain physically inside the customer's account encrypted with **Customer-Managed Keys (`CMK`)**; evaluation containers consume only that customer's subscription quota (zero cross-tenant noisy neighbors); and cloud compute/storage I/O bills directly to the customer's cloud invoice (100% direct COGS attribution).
-3. **Cross-Boundary Delegation and Asynchronous Provisioning.** The customer deploys an onboarding template granting scoped RBAC on the managed resource boundary to the Control Plane's **Managed Identity (OIDC Federation)** with zero stored secrets. The Control Plane drives an idempotent, asynchronous **`HTTP 202` Reconciliation Saga** to provision and update resources inside the customer boundary.
-4. **Physics of Multi-Tenant Fan-Out Throughput Collapse.** When a `20 MB` input blob spans **200 tenants** (`~100 KB/tenant`) instead of 1 tenant, a naive worker performs **200 separate object-store flushes** (`200 * 25 ms = 5 seconds` of pure network/metadata latency overhead), allocates 200 concurrent compression buffers on the Large Object Heap (`LOH`), and contends on 200 partition locks, dropping single-worker throughput by 85–90%.
-5. **Eliminating Fan-Out Amplification via Batch Coalescing.** Combine (1) **Claim-Check byte-range splitting** across parallel workers, (2) **in-memory tenant batch coalescing** (buffering small-tenant events across blobs until reaching `16-64 MB` or a staleness SLA before flushing), and (3) **`ArrayPool<byte>` memory pooling**. To prevent data loss if a pod crashes before flushing its RAM buffer, **never commit the upstream Kafka/Event Hub offset until the coalesced batch is durably flushed to object storage**.
-6. **Noisy-Neighbor Defense (`Stratified Tiers + Token Buckets + DRR`).** Separate Small, Medium, and Mega-Tenants into stratified worker pools, enforce per-tenant **Token Buckets** at the edge (`HTTP 429`), and schedule shared workers via **Deficit Round-Robin (`DRR`)**, where each active tenant queue receives a `Quantum` credit per round so a mega-tenant with 10,000 queued items cannot block a quiet tenant with 1 item.
+1. **High-Cardinality Metrics Trap vs Wide Events.** A Time-Series Database (`TSDB`) allocates an active in-memory index series per unique combination of label values ($\prod |L_i|$); adding `tenant_id` (`50K`) or `user_id` explodes active series into millions and OOM-kills the TSDB. High-cardinality identifiers belong in **one Canonical Wide Structured Event per hop** stored in a columnar store (`Parquet / ClickHouse / ADX`).
+2. **Why averaging percentiles across pods fails.** Percentiles are non-additive order statistics: 49 idle pods at `p99 = 5 ms` (`1` req each) plus 1 saturated pod at `p99 = 900 ms` (`10,000` reqs) average to `~23 ms` while the true fleet `p99` is `~900 ms`. Emit mergeable **Histogram buckets** or **`DDSketch` / `t-digest`** sketches instead.
+3. **`W3C TraceContext` and Asynchronous `Span Links`.** `traceparent` encodes `version (00) - trace_id (128-bit) - parent_span_id (64-bit) - trace_flags (8-bit)`. Asynchronous queue and batch consumers use **`Span Links`** rather than `ChildOf` parent spans so queue wait times do not distort request latency waterfalls and a single batch consumer span can link back to multiple producer traces.
+4. **Head-Based vs Tail-Based Sampling.** Head sampling flips a stateless coin at ingress (`0.1%`), dropping `99.9%` of rare downstream errors. Tail sampling forwards spans by **`Hash(TraceId)`** onto a stateful collector ring so all spans of one trace assemble on the same node, retaining `100%` of error or high-latency traces (capped by a Token Bucket export rate limiter during mass outages) and sampling normal traces at a low baseline rate.
+5. **SLI, SLO, Error Budget, and SLA.** **SLI**: quantitative ratio of good events to total valid events (`non-5xx / valid requests`, excluding client `4xx`). **SLO**: internal reliability target (`99.9%` over 30 days). **Error Budget**: $1 - \text{SLO}$ (`0.1%`), governing release velocity vs reliability freezes. **SLA**: external commercial contract with financial penalties, set looser than the internal SLO (`99.5%`) for safety margin.
+6. **Error-Budget Burn Rate ($B$) and Paired Windows (`1h AND 5m`).** $B = \frac{\text{ObservedErrorRatio}}{1 - \text{SLO}}$. Requiring the `1-hour` window ($B_{1\text{h}} \ge 14.4$, burning `2%` of the monthly budget in 1 hour) ensures material budget was consumed before paging (high precision), while requiring the `5-minute` window ($B_{5\text{m}} \ge 14.4$) confirms the outage is still active right now so alerts clear within minutes after recovery instead of lingering for nearly an hour.
 
 ### Part B: Worked C# Solution (`Chapter21.cs`)
 
@@ -3612,187 +3708,6 @@ namespace PrincipalEngineerDrills;
 
 [TestClass]
 public sealed class Chapter21
-{
-    [TestMethod]
-    public void Tenant_batch_coalescer_eliminates_per_blob_fanout_flush_amplification()
-    {
-        TenantBatchCoalescer coalescer = new TenantBatchCoalescer(flushThresholdBytes: 1_000, maxAgeMs: 60_000);
-
-        // Simulate 10 mixed blobs, each containing 50 small tenants (100 bytes per tenant per blob).
-        // Naive flushing would perform 10 * 50 = 500 small flushes!
-        // Coalescing until 1,000 bytes performs only 50 flushes total (a 10x reduction in I/O calls).
-        for (int blobIdx = 0; blobIdx < 10; blobIdx++)
-        {
-            for (int t = 0; t < 50; t++)
-            {
-                coalescer.AppendEvent($"tenant-{t}", payloadBytes: 100, nowMs: blobIdx * 1_000);
-            }
-        }
-
-        Assert.AreEqual(50, coalescer.CompletedFlushCount);
-        Assert.AreEqual(50_000L, coalescer.TotalBytesFlushed);
-    }
-
-    [TestMethod]
-    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
-    {
-        DeficitRoundRobinScheduler<string> scheduler = new DeficitRoundRobinScheduler<string>();
-        scheduler.RegisterTenant("mega-tenant", weightQuantum: 100);
-        scheduler.RegisterTenant("small-hospital", weightQuantum: 100);
-
-        for (int i = 0; i < 50; i++)
-        {
-            scheduler.Enqueue("mega-tenant", $"mega-job-{i}", workCost: 100);
-        }
-
-        scheduler.Enqueue("small-hospital", "urgent-patch", workCost: 100);
-
-        Assert.IsTrue(scheduler.TryDequeueNext(out string? firstTenant, out _));
-        Assert.AreEqual("mega-tenant", firstTenant);
-
-        // On the very next quantum, small-hospital is served immediately instead of waiting behind 49 mega-tenant jobs!
-        Assert.IsTrue(scheduler.TryDequeueNext(out string? secondTenant, out string? secondPayload));
-        Assert.AreEqual("small-hospital", secondTenant);
-        Assert.AreEqual("urgent-patch", secondPayload);
-    }
-}
-
-file sealed class TenantBatchCoalescer
-{
-    private readonly int _flushThresholdBytes;
-    private readonly long _maxAgeMs;
-    private readonly Dictionary<string, (int Bytes, long FirstSeenMs)> _buffers =
-        new Dictionary<string, (int, long)>(StringComparer.Ordinal);
-
-    public int CompletedFlushCount { get; private set; }
-
-    public long TotalBytesFlushed { get; private set; }
-
-    public TenantBatchCoalescer(int flushThresholdBytes, long maxAgeMs)
-    {
-        _flushThresholdBytes = flushThresholdBytes;
-        _maxAgeMs = maxAgeMs;
-    }
-
-    public void AppendEvent(string tenantId, int payloadBytes, long nowMs)
-    {
-        if (!_buffers.TryGetValue(tenantId, out (int Bytes, long FirstSeenMs) current))
-        {
-            current = (0, nowMs);
-        }
-
-        int updatedBytes = current.Bytes + payloadBytes;
-        if (updatedBytes >= _flushThresholdBytes || (nowMs - current.FirstSeenMs) >= _maxAgeMs)
-        {
-            CompletedFlushCount++;
-            TotalBytesFlushed += updatedBytes;
-            _buffers.Remove(tenantId);
-        }
-        else
-        {
-            _buffers[tenantId] = (updatedBytes, current.FirstSeenMs);
-        }
-    }
-}
-
-file sealed class DeficitRoundRobinScheduler<TPayload>
-{
-    private sealed class TenantQueue
-    {
-        public string TenantId { get; }
-        public int Quantum { get; }
-        public int Deficit { get; set; }
-        public Queue<(TPayload Item, int Cost)> Items { get; } = new Queue<(TPayload, int)>();
-
-        public TenantQueue(string tenantId, int quantum)
-        {
-            TenantId = tenantId;
-            Quantum = quantum;
-        }
-    }
-
-    private readonly Dictionary<string, TenantQueue> _queues = new Dictionary<string, TenantQueue>(StringComparer.Ordinal);
-    private readonly Queue<TenantQueue> _activeList = new Queue<TenantQueue>();
-
-    public void RegisterTenant(string tenantId, int weightQuantum)
-    {
-        _queues[tenantId] = new TenantQueue(tenantId, weightQuantum);
-    }
-
-    public void Enqueue(string tenantId, TPayload item, int workCost)
-    {
-        TenantQueue q = _queues[tenantId];
-        bool wasEmpty = q.Items.Count == 0;
-        q.Items.Enqueue((item, workCost));
-        if (wasEmpty)
-        {
-            _activeList.Enqueue(q);
-        }
-    }
-
-    public bool TryDequeueNext(out string? tenantId, out TPayload? item)
-    {
-        int activeCount = _activeList.Count;
-        for (int i = 0; i < activeCount; i++)
-        {
-            TenantQueue current = _activeList.Dequeue();
-            current.Deficit += current.Quantum;
-
-            if (current.Items.TryPeek(out (TPayload Item, int Cost) head) && head.Cost <= current.Deficit)
-            {
-                current.Items.Dequeue();
-                current.Deficit -= head.Cost;
-                if (current.Items.Count > 0)
-                {
-                    _activeList.Enqueue(current);
-                }
-                else
-                {
-                    current.Deficit = 0;
-                }
-
-                tenantId = current.TenantId;
-                item = head.Item;
-                return true;
-            }
-
-            if (current.Items.Count > 0)
-            {
-                _activeList.Enqueue(current);
-            }
-            else
-            {
-                current.Deficit = 0;
-            }
-        }
-
-        tenantId = null;
-        item = default;
-        return false;
-    }
-}
-```
-
----
-
-## Section 22: Observability, Distributed Tracing, and SLO Engineering
-
-### Part A: Worked Questionnaire Answers
-
-1. **High-Cardinality Metrics Trap and Percentiles.** A Time-Series Database (`TSDB`) allocates an active in-memory index series per unique combination of label values ($\prod |L_i|$); adding `tenant_id` (`50K`) or `device_id` (`500M`) explodes active series into millions and OOM-kills the TSDB. Per-pod `p99` gauges cannot be averaged across pods because sample sizes and tail shapes differ; emit mergeable histograms or `t-digest` sketches instead. High-cardinality fields belong in **Columnar Wide Structured Events** (`Parquet / ClickHouse / ADX`).
-2. **`W3C TraceContext` and Asynchronous `Span Links`.** `traceparent` encodes `version (00) - trace_id (128-bit) - parent_span_id (64-bit) - trace_flags (8-bit)`. Asynchronous queue and batch-coalescing consumers use **`Span Links`** rather than `ChildOf` parent spans so queue wait times do not distort request latency waterfalls and a single coalesced batch flush can link back to hundreds of distinct producer traces.
-3. **Head-Based vs Tail-Based Sampling.** Head sampling flips a stateless coin at ingress (`0.1%`), dropping `99.9%` of rare downstream errors. Tail sampling forwards spans by **`Hash(TraceId)`** onto a stateful collector ring so all spans of one trace assemble on the same node, retaining `100%` of error or high-latency traces (capped by a per-signature Token Bucket during mass outages) and sampling normal traces at a low baseline rate.
-4. **SLI, SLO, Error Budget, and SLA.** **SLI**: quantitative ratio of good events to total valid events (`non-5xx / valid requests`). **SLO**: internal reliability target (`99.9%` over 30 days). **Error Budget**: $1 - \text{SLO}$ (`0.1%`), governing release velocity vs reliability freezes. **SLA**: external commercial contract with financial penalties, set looser than the internal SLO (`99.5%`) to provide an operational safety margin.
-5. **Error-Budget Burn Rate ($B$).** $B = \frac{\text{ObservedErrorRatio}}{1 - \text{SLO}}$. Against a `99.9%` SLO (`0.1%` budget), $B = 1.0\times$ is a `0.1%` error rate (exhausting the budget in 30 days), whereas $B = 14.4\times$ is a `1.44%` error rate, burning `2%` of the entire 30-day budget in **1 hour** (100% in 50 hours).
-6. **Paired Long + Short Windows (`1h AND 5m`).** Requiring the `1-hour` window ($B_{1\text{h}} \ge 14.4$) ensures material error budget was actually consumed before waking an engineer (high precision), while requiring the `5-minute` window ($B_{5\text{m}} \ge 14.4$) confirms the outage is still actively occurring right now so alerts clear within 5 minutes after rollback instead of lingering for 55 minutes.
-
-### Part B: Worked C# Solution (`Chapter22.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter22
 {
     [TestMethod]
     public void Tail_based_trace_sampler_routes_same_trace_to_same_collector_and_retains_all_errors_and_outliers()
@@ -3833,7 +3748,6 @@ public sealed class Chapter22
     {
         const double slo = 0.999; // 0.1% monthly error budget
 
-        // Active 5% error outage across both 1h (e.g., 6m into spike -> 0.5% 1h avg = 5x, or sustained 2% 1h avg = 20x) and 5m (5% = 50x)
         (bool pageDuringOutage, double longBurnActive, double shortBurnActive) =
             SloBurnRateEvaluator.EvaluateMultiWindowPage(
                 sloTarget: slo,
@@ -3847,8 +3761,6 @@ public sealed class Chapter22
         Assert.AreEqual(20.0, longBurnActive, delta: 0.001);
         Assert.AreEqual(50.0, shortBurnActive, delta: 0.001);
 
-        // 10 minutes after rollback: 1h window still holds the historical 2,000 errors (20x burn),
-        // but 5m confirmation window has 0 errors (0x burn) -> alert stops paging immediately!
         (bool pageAfterRecovery, double longBurnRecovered, double shortBurnRecovered) =
             SloBurnRateEvaluator.EvaluateMultiWindowPage(
                 sloTarget: slo,
@@ -3944,24 +3856,24 @@ file static class SloBurnRateEvaluator
 
 ---
 
-## Section 23: Production AI and Agentic Engineering Systems
+## Section 22: Production AI and Agentic Systems
 
 ### Part A: Worked Questionnaire Answers
 
-1. **LLMs as bounded distributed components.** An LLM is high-latency (`1-30s`), non-deterministic, context-window-bounded, and vulnerable to prompt injection and parameter hallucination. Wrap it in **strict JSON Schema validation**, **bounded context pagination**, **grounded citations**, and **Read-Only vs Write-Authorized capability sandboxes**.
-2. **Model Context Protocol (`MCP`) primitives and transports.** An MCP Host/Client communicates with domain MCP Servers over `stdio` or `Streaming HTTP/SSE` using three primitives: **Resources** (URI-addressed read-only data), **Tools** (JSON-Schema-validated executable functions), and **Prompts** (parameterized workflow templates).
-3. **Four rules for hallucination-resistant MCP Tools.** (1) Expose domain-scoped tools with explicit, bounded parameters (`lookbackMinutes [1..120]`) rather than raw unbounded query strings; (2) return **actionable, self-correcting validation errors**; (3) enforce hard **output row/byte ceilings (`<= 20 KB`)** with pagination cursors; and (4) physically separate **Read-Only investigation tools/credentials** from mutating tools.
-4. **Agent-Ready Structured Knowledge Bases (`TSGs`).** Human wikis fail when fixed-token chunking separates preconditions from commands. Structure TSGs with (1) **YAML metadata frontmatter** (`service`, `error_codes`), (2) **explicit symptom-to-query decision trees** in code blocks, (3) **heading-aligned chunking with prepended breadcrumb/safety headers**, and (4) verification against the **Git repository and Code Graph**.
-5. **Hybrid Retrieval and Reciprocal Rank Fusion (`RRF`).** Dense vector embeddings capture conceptual paraphrases but blur exact hex codes (`0x80072EE2`) and method names; BM25 lexical search finds exact tokens but misses paraphrases; Code Graph traversal follows resolved `CALLS/IMPLEMENTS` edges. **RRF** combines rankings via $\text{RRF}(d) = \sum_{m} \frac{1}{k + \text{rank}_m(d)}$ ($k = 60$), requiring zero raw-score calibration and boosting consensus hits.
-6. **Spec-Driven Multi-Agent Workflows.** Coordinate parallel coding/review agents via (1) a written **Specification & Task Dependency DAG**, (2) an **isolated Git Worktree per agent (`git worktree add`)** to prevent filesystem/build contention, (3) **automated verification gates (`build + test + format + docs + PR review`)**, and (4) **durable Session Checkpoints** at verified boundaries.
+1. **LLM Systems Profile & Prompt-Prefix Caching.** LLMs are stochastic, high-latency (`300-2,000 ms TTFT` + multi-second streaming), bounded by **tokens per minute (`TPM`)** and `KV-cache` memory, and require schema-constrained outputs plus automated **eval regression suites**. Because providers cache attention `KV` states across identical leading token prefixes, prompts must place **static content first** (`System Instructions -> Tool Schemas -> Shared Context`) and **dynamic per-request input last**.
+2. **Long Context vs `RAG` vs Fine-Tuning, and ACL Pre-Filtering.** Use **Long Context** for small, stable corpora (`< 50-100 KB`); **RAG** for large, frequently updated corpora requiring per-user ACLs and citations; and **Fine-Tuning** for style, format, or model distillation (never rapidly changing facts). Filtering permissions *after* vector `top-K = 5` drops all 5 hits when global matches belong to other tenants, returning `0` results; ACL filters must be pushed **into** the retrieval query.
+3. **Hybrid Retrieval (`BM25 + Dense Vectors + RRF + Reranking`).** Dense vector `ANN` (`HNSW`) captures semantic paraphrases but blurs exact SKUs, codes, and identifiers; lexical `BM25` matches exact tokens with 100% precision. Because `BM25` (`0..45+`) and cosine (`-1..1`) live on incompatible scales, **Reciprocal Rank Fusion (`RRF`, $\sum \frac{1}{k + \text{rank}_m(d)}$, $k = 60$)** merges ordinal ranks without score calibration, and a **Cross-Encoder Reranker** scores the top 25 `(Query, Chunk)` pairs jointly to select the final 5-8 chunks.
+4. **Model Context Protocol (`MCP`) & Tool Contract Design.** `MCP` standardizes `M + N` JSON-RPC 2.0 integrations across **Resources** (read-only URIs), **Tools** (JSON-Schema functions), and **Prompts** (workflow templates). Reliable tools use (1) coarse, intent-level interfaces with bounded enums/ranges, (2) strict server-side pagination/truncation (`<= 20 KB`) to protect context windows, and (3) actionable validation errors for self-correction.
+5. **Indirect Prompt Injection & Deterministic Security Controls.** Because instructions and untrusted external data (emails, tickets, web pages, RAG chunks) share one token stream, prompt text alone cannot enforce security boundaries. Defend via (1) **caller-scoped `OBO` credentials** (never a shared admin key), (2) **Read-Only vs Mutating tool/network isolation**, and (3) **deterministic policy and Human-in-the-Loop (`HITL`) approval** before destructive or external actions.
+6. **Workflows vs Autonomous Agents & Sub-Agent Isolation.** Prefer **Deterministic Workflows** (`chaining, routing, map-reduce`) whenever the control-flow graph is known upfront, reserving open-ended **`ReAct` tool loops** (backed by compiler/schema/eval feedback) for open-ended tasks. **Sub-agent delegation** pays off primarily for **context-window isolation** (digesting noisy raw search data in a separate context and returning a concise summary) and parallel independent workstreams, guarded by max-turn/cost circuit breakers, checkpoints, and idempotent side effects.
 
-### Part B: Worked C# Solution (`Chapter23.cs`)
+### Part B: Worked C# Solution (`Chapter22.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter23
+public sealed class Chapter22
 {
     [TestMethod]
     public void Mcp_tool_schema_gatekeeper_rejects_mutating_calls_from_readonly_agents_and_catches_hallucinated_args()
@@ -4124,7 +4036,7 @@ file static class HybridRrfRetriever
 
 ---
 
-## Section 24: Trees, Tries, and Spatial Indexing
+## Section 23: Trees, Tries, and Spatial Indexing
 
 ### Part A: Worked Questionnaire Answers
 
@@ -4135,13 +4047,13 @@ file static class HybridRrfRetriever
 5. **Why 1D B+Trees fail on 2D boxes and how Quad-Trees solve it.** In a composite B+Tree on `(Latitude, Longitude)`, once `Latitude` is queried with a `BETWEEN` range, `Longitude` is unsorted across the slice, forcing a global latitude band scan. A **Point Quad-Tree** recursively subdivides 2D rectangles into `NW, NE, SW, SE` quadrants when leaf capacity $C$ is exceeded, pruning any quadrant whose bounding box does not intersect `queryBox` in $O(1)$.
 6. **Geohashes and the 9-cell neighbor rule.** A Geohash interleaves bisected longitude and latitude bits into a Base-32 string so shared prefixes correspond to nested Quad-Tree cells, turning 2D searches into 1D prefix queries. Because two points 10 meters apart across a quadrant boundary (like the Prime Meridian) have different prefixes, a proximity search must query the **target cell plus its 8 surrounding neighbor cells (9 cells total)**.
 
-### Part B: Worked C# Solution (`Chapter24.cs`)
+### Part B: Worked C# Solution (`Chapter23.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter24
+public sealed class Chapter23
 {
     [TestMethod]
     public void Avl_tree_maintains_logarithmic_height_on_sorted_insertions_and_finds_inorder_successor()
@@ -4654,7 +4566,7 @@ file sealed class QuadTree
 
 ---
 
-## Section 25: Hash Tables, Heaps, and Graphs
+## Section 24: Hash Tables, Heaps, and Graphs
 
 ### Part A: Worked Questionnaire Answers
 
@@ -4665,13 +4577,13 @@ file sealed class QuadTree
 5. **Production Sorts (`Insertion`, `Merge`, `QuickSort` / `IntroSort`) and External $K$-Way Merge Sort.** **Insertion Sort** shifts larger elements right in $O(N + I)$ time with zero allocations (used as the small-partition finisher $\le 16$ inside **IntroSort** alongside QuickSort and HeapSort); **Merge Sort** guarantees stable $\Theta(N \log N)$ via an auxiliary merge buffer; **QuickSort** partitions in place in $O(N \log N)$ average time with strong L1 cache locality, while **IntroSort** switches to HeapSort if recursion depth exceeds $2 \log_2 N$ to guarantee $O(N \log N)$ worst-case bounds. **External $K$-Way Merge Sort** sorts `4 GB` chunks into $K = 2{,}500$ run files on disk and merges them via a **Min-Heap of size $K$**.
 6. **Graph Cycle Detection, Topological Sort, Shortest Paths, and Union-Find.** **3-Color DFS** (`White = Unvisited`, `Gray = Visiting on recursion stack`, `Black = Explored`) detects a directed cycle iff an edge points to a `Gray` vertex. **Kahn's Algorithm** tracks `InDegree[]` and processes `InDegree == 0` vertices via a BFS queue, detecting a cycle if `order.Count < V`. Use **BFS** for unweighted shortest paths, **Dijkstra** (using lazy deletion `if (d > dist[u]) continue;` with `.NET PriorityQueue`) / **A\*** for non-negative weighted shortest paths, **Bellman-Ford** for negative edge weights, and **Union-Find** for dynamic connected components and Kruskal's MST.
 
-### Part B: Worked C# Solution (`Chapter25.cs`)
+### Part B: Worked C# Solution (`Chapter24.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter25
+public sealed class Chapter24
 {
     [TestMethod]
     public void Robin_hood_hash_table_preserves_lookup_across_tombstone_deletions()
@@ -5248,7 +5160,7 @@ file sealed class DisjointSet
 
 ---
 
-## Section 26: Dynamic Programming, Greedy Algorithms, and Coding Patterns
+## Section 25: Dynamic Programming, Greedy Algorithms, and Coding Patterns
 
 ### Part A: Worked Questionnaire Answers
 
@@ -5259,13 +5171,13 @@ file sealed class DisjointSet
 5. **Two Heaps and $K$-Way Merge.** **Two Heaps** keeps a **Max-Heap** of the smaller half and a **Min-Heap** of the larger half balanced within 1 element (`O(log N)` insert, `O(1)` median at the heap roots). **$K$-Way Merge** pushes the head of each of the $K$ sorted streams into a Min-Heap of size $K$, popping the minimum and pushing its successor in $O(N \log K)$ time.
 6. **Monotonic Stack $O(N)$ amortization and Binary Search on Answer.** In a **Monotonic Decreasing Stack**, each of the $N$ indices is pushed once and popped at most once across the entire loop ($\le 2N$ total stack operations = **$O(N)$ amortized time**). **Binary Search on the Answer Space** applies whenever a boolean feasibility check `CanAchieve(mid)` is monotonic over `[low, high]`, finding the optimal threshold in $O(\log(\text{Range}))$ evaluations.
 
-### Part B: Worked C# Solution (`Chapter26.cs`)
+### Part B: Worked C# Solution (`Chapter25.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter26
+public sealed class Chapter25
 {
     [TestMethod]
     public void One_dimensional_zero_one_knapsack_maximizes_profit_and_greedy_fails_on_indivisible_items()
@@ -5503,24 +5415,24 @@ file sealed class StreamingMedianTracker
 
 ---
 
-## Section 27: System Design Methodology and Architecture Reviews
+## Section 26: System Design Methodology and Architecture Reviews
 
 ### Part A: Worked Questionnaire Answers
 
-1. **The Six Phases of Principal System Design.** (1) **Functional Requirements (`User Stories`, 3–5 min)**: plain-English actor stories and out-of-scope boundaries; (2) **Technical / Non-Functional Requirements & Sizing (`4–6 min`)**: RPS, storage math, `p99` latency, and per-workflow CAP/PACELC posture; (3) **Microservice Identification (`Depth vs Breadth`, 3–5 min)**: grouping around domain aggregates; (4) **Logical Block Diagram (`5–7 min`)**: Control/Data Plane separation and sync (`--->`) vs async (`- - ->`) flows; (5) **Three-Tier Deep Dive (`20–25 min`)**: Application, Cache, and Storage tiers for the 1–2 hardest services; and (6) **Bottlenecks, SPOFs & Trade-Off Defense (`5–8 min`)**.
-2. **Depth-Oriented vs Breadth-Oriented Systems.** A **Depth-Oriented System** (Distributed Rate Limiter, Key-Value Store, Web Crawler) has only 1–2 microservices and spends 80% of the session inside storage/consensus/algorithmic internals. A **Breadth-Oriented System** (E-Commerce, Ride-Sharing, Atlas) spans 4–6 collaborating microservices across control and data planes, requiring a clean Logical Block Diagram in Phase 4 before zooming into 1–2 critical services in Phase 5.
-3. **The Phase 5 Three-Tier Checklist.** **Application Tier**: concrete REST/gRPC API signatures, idempotency headers, `HTTP 202` LROs, stateless VM sizing (`30,000 / T_ms` or `~8,000 RPS`), and L4/L7 load balancing + Shuffle Sharding. **Cache Tier**: L1/L2 topology or Zero-Dependency Stamp Snapshot + Delta Queue, exact cache keys, eviction (`W-TinyLFU`), and stampede/penetration/stale-race defenses. **Storage Tier**: SQL vs NoSQL vs Columnar choice, exact `PartitionKey + ClusteringKey` schema, B+Tree vs LSM-Tree vs Parquet Row Groups, sharding scheme, replication factor (`N=3`), quorum/consensus rules, and hot-key/fan-out coalescing.
+1. **The Six Phases of Principal System Design.** (1) **Functional Requirements (`User Stories`, 3-5 min)**: plain-English actor stories and out-of-scope boundaries; (2) **Technical / Non-Functional Requirements & Sizing (`4-6 min`)**: RPS, storage math, `p99` latency, and per-workflow CAP/PACELC posture; (3) **Microservice Identification (`Depth vs Breadth`, 3-5 min)**: grouping around domain aggregates; (4) **Logical Block Diagram (`5-7 min`)**: Control/Data Plane separation and sync (`--->`) vs async (`- - ->`) flows; (5) **Three-Tier Deep Dive (`20-25 min`)**: Application, Cache, and Storage tiers for the 1-2 hardest services; and (6) **Bottlenecks, SPOFs & Trade-Off Defense (`5-8 min`)**.
+2. **Depth-Oriented vs Breadth-Oriented Systems.** A **Depth-Oriented System** (Distributed Rate Limiter, Key-Value Store, Web Crawler) has only 1-2 microservices and spends 80% of the session inside storage/consensus/algorithmic internals. A **Breadth-Oriented System** (E-Commerce, Ride-Sharing, Atlas) spans 4-6 collaborating microservices across control and data planes, requiring a clean Logical Block Diagram in Phase 4 before zooming into 1-2 critical services in Phase 5.
+3. **The Phase 5 Three-Tier Checklist.** **Application Tier**: concrete REST/gRPC API signatures, idempotency headers, `HTTP 202` LROs, stateless VM sizing (`30,000 / T_ms` or `~8,000 RPS`), and L4/L7 load balancing + Shuffle Sharding. **Cache Tier**: L1/L2 topology or Cell-Local Snapshot + Change Stream, exact cache keys, eviction (`W-TinyLFU`), and stampede/penetration/stale-race defenses. **Storage Tier**: SQL vs NoSQL vs Columnar choice, exact `PartitionKey + ClusteringKey` schema, B+Tree vs LSM-Tree vs Parquet Row Groups, sharding scheme, replication factor (`N=3`), quorum/consensus rules, and hot-key salting / Deficit Round-Robin queuing.
 4. **Why deterministic canary hashing beats pre-inserting 500M assignment rows.** Computing `Hash(RolloutId + ":" + DeviceId) % 100 < targetPercent` requires **zero database writes** when a rollout starts or advances phases, and because the bucket `0..99` for `(RolloutId, DeviceId)` is deterministic, every device in the `1%` canary automatically stays in the `10%` and `50%` cohorts as the threshold expands.
-5. **End-to-end Atlas European Firmware Rollout.** The binary uploads directly to EU Vault Storage via a **Valet Key** SAS URL (`SHA-256` dedup and code signing), publishing a 1 KB **Claim Check** event. The **Rollout Orchestrator** validates the package DAG via **Kahn's Topological Sort**, prevents concurrent rollout Write Skew via a **filtered unique index**, and progresses phases under an **etcd lease with a monotonic `CoordinatorEpoch` fencing token**. Regional Data Plane stamps hydrate pre-compiled **Composite ASTs** via **Snapshots + Delta Queues** and pseudonymize EU customer identifiers through a **Regional Privacy Mapping Table**.
-6. **Surviving a 10M-device reconnect storm.** (1) Devices reconnect with **Exponential Backoff + Full Jitter**; (2) TLS 1.3 **Session Tickets** avoid repeating asymmetric crypto handshakes; (3) the gateway's **Priority Load Shedder** drops `P2` background telemetry (`503 + Retry-After`) when host utilization exceeds 80%, preserving `P0` rollback commands; and (4) **Kafka Load Leveling** + **Claim-Check Batch Coalescing** buffers accepted writes ahead of Cassandra and Parquet storage.
+5. **End-to-end Atlas European Firmware Rollout.** The binary uploads directly to EU Blob Storage via a **Valet Key** SAS URL (`SHA-256` dedup and code signing), publishing a 1 KB **Claim Check** event. The **Rollout Orchestrator** validates the package DAG via **Kahn's Topological Sort**, prevents concurrent rollout Write Skew via a **filtered unique index**, and progresses phases under an **etcd lease with a monotonic `CoordinatorEpoch` fencing token**. Regional Data Plane cells hydrate **Composite ASTs** via **Cell-Local Snapshots + Change Streams** and pseudonymize EU customer identifiers through a **Regional Privacy Mapping Table**.
+6. **Surviving a 10M-device reconnect storm.** (1) Devices reconnect with **Exponential Backoff + Full Jitter**; (2) TLS 1.3 **Session Tickets** avoid repeating asymmetric crypto handshakes; (3) the gateway's **Priority Load Shedder** drops `P2` background telemetry (`503 + Retry-After`) when host utilization exceeds 80%, preserving `P0` rollback commands; and (4) **Kafka Load Leveling** buffers accepted writes ahead of Cassandra and Parquet storage.
 
-### Part B: Worked C# Solution (`Chapter27.cs`)
+### Part B: Worked C# Solution (`Chapter26.cs`)
 
 ```csharp
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter27
+public sealed class Chapter26
 {
     [TestMethod]
     public void Atlas_canary_cohort_hasher_is_monotonic_as_rollout_phase_expands()
@@ -5605,89 +5517,6 @@ file static class AtlasRolloutPlane
             1 => hostUtilization < 0.90,
             _ => hostUtilization < 0.80
         };
-    }
-}
-```
-
----
-
-## Section 28: Principal Leadership and Behavioral Execution
-
-### Part A: Worked Questionnaire Answers
-
-1. **The 60-Second Reverse-Chronological Career Pitch.** (1) One-sentence Principal specialization statement; (2) start with your **most recent role** and walk backward chronologically through signature systems (`control/data plane stamps`, `78x telemetry pipeline`, `1.4B-device ranking & < 5s kill-switch`, `IoT multi-tenancy/GDPR`); (3) highlight engineering excellence and mentoring (e.g., leading an engineering study group); and (4) connect directly to what you want to build next.
-2. **The Principal STAR Framework.** **Situation**: set business and scale stakes concisely (~30s). **Task**: state your specific Principal ownership and why the problem was hard (~20s). **Action**: structure into **three pillars** (~90s): (1) *Technical diagnosis & architecture*, (2) *Prioritization, risk management & stakeholder buy-in*, and (3) *Influence & execution across teams*, using `"I"` accurately for your designs and decisions. **Result + Reflection** (~40s): state quantifiable impact plus an unprompted learning or what you would do differently.
-3. **Case Studies 1 & 6 (`Local Applicability Expression Engine`, `Zero-Dependency Stamp Data Plane`, & `Customer-Hosted MRG`).** A **Tier-1 Data Plane must never take a synchronous hot-path dependency on a Control Plane or lower-SLA Tier-2/3 service**. Hydrating pre-compiled expressions (`10,000 rules in < 30 ms`) or embedded zero-GC **Rust (`Regorus`)** evaluators from stamp-local snapshots and delta queues eliminates cross-service outages, while Customer-Hosted Managed Resource Groups isolate enterprise compute/storage COGS and sovereignty.
-4. **Case Studies 2 & 4 (Pragmatic Descoping & Stopping Low-ROI Convergence).** Before IoT Cloud Distribution GA, pushing back on unproven "automatic server-side file encryption" (and documenting client pre-encryption + device downloader decryption instead) shipped GA on schedule without taking on unvalidated key-custody liability. Similarly, when asked to converge three file-delivery platforms, quantifying the 18+ engineer-year cost and Tier-1 regression risk led to recommending cancellation; saving the organization from a costly sideways migration.
-5. **Case Studies 3, 5, 7, & 8 (`GDPR Privacy Mapping Tables`, `Deployment Journal & ML Grammar`, `78x Telemetry Pipeline`, & `1.4B-Device Driver Ranking / < 5s Kill-Switch`).** Partnering with legal counsel turned an EU GDPR logging blocker into **Regional Privacy Mapping Tables**; accepting peer criticism evolved a mutable catalog submission schema into an immutable **Deployment Journal**; quantifying the **87% 200-tenant fan-out drop** drove a Claim-Check batching redesign achieving a **$78\times$ speedup (`1.3 -> 102.2 MB/s`)** verified via **Testing in Production**; and combining **Bloom-filtered inverted indexes** with a **multi-stage `< 5-second` kill-switch** protected 1.4B devices across scan, download, and pre-install phases.
-6. **Philosophical Questions & Reverse Interviewing.** Answer philosophical prompts using the **60-Second Direct-Then-Evidence Rule** (state your principle directly in two sentences, support with a brief concrete example, avoid defensiveness or blaming others). In reverse interviewing, always prepare open-ended diagnostic and cultural questions, and close when rapport is strong with: *"Based on my background and our conversation today, is there anything that makes you question whether I would be a strong fit for this role?"*
-
-### Part B: Worked C# Solution (`Chapter28.cs`)
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter28
-{
-    [TestMethod]
-    public void Tier_dependency_validator_rejects_synchronous_hot_path_calls_to_lower_tier_services()
-    {
-        ServiceDependencyRule[] dependencies =
-        [
-            new ServiceDependencyRule(CallerTier: 1, TargetTier: 1, IsSynchronousHotPath: true),
-            new ServiceDependencyRule(CallerTier: 1, TargetTier: 2, IsSynchronousHotPath: false),
-            new ServiceDependencyRule(CallerTier: 1, TargetTier: 2, IsSynchronousHotPath: true)
-        ];
-
-        Assert.IsTrue(PrincipalArchitectureGovernance.IsValidDependency(dependencies[0]));
-        Assert.IsTrue(PrincipalArchitectureGovernance.IsValidDependency(dependencies[1]));
-        Assert.IsFalse(PrincipalArchitectureGovernance.IsValidDependency(dependencies[2]));
-    }
-
-    [TestMethod]
-    public void Convergence_roi_evaluator_recommends_cancelling_migration_when_payback_exceeds_horizon()
-    {
-        ConvergenceProposal badConvergence = new ConvergenceProposal(
-            EstimatedEngineeringMonths: 240,
-            MonthlyInfraSavingsDollars: 5_000,
-            MonthlyEngineeringCostDollars: 20_000,
-            Tier1RegressionRiskScore: 0.80);
-
-        Assert.IsFalse(PrincipalArchitectureGovernance.ShouldProceedWithConvergence(badConvergence, maxPaybackMonths: 24));
-    }
-}
-
-file readonly record struct ServiceDependencyRule(int CallerTier, int TargetTier, bool IsSynchronousHotPath);
-
-file readonly record struct ConvergenceProposal(
-    int EstimatedEngineeringMonths,
-    double MonthlyInfraSavingsDollars,
-    double MonthlyEngineeringCostDollars,
-    double Tier1RegressionRiskScore);
-
-file static class PrincipalArchitectureGovernance
-{
-    public static bool IsValidDependency(ServiceDependencyRule rule)
-    {
-        if (rule.IsSynchronousHotPath && rule.TargetTier > rule.CallerTier)
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    public static bool ShouldProceedWithConvergence(ConvergenceProposal proposal, int maxPaybackMonths)
-    {
-        if (proposal.Tier1RegressionRiskScore > 0.50 || proposal.MonthlyInfraSavingsDollars <= 0)
-        {
-            return false;
-        }
-
-        double totalInvestment = proposal.EstimatedEngineeringMonths * proposal.MonthlyEngineeringCostDollars;
-        double paybackMonths = totalInvestment / proposal.MonthlyInfraSavingsDollars;
-        return paybackMonths <= maxPaybackMonths;
     }
 }
 ```

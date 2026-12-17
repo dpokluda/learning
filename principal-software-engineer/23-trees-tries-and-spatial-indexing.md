@@ -1,4 +1,4 @@
-# 24: Trees, Tries, Skip Lists, and Spatial Indexing
+# 23: Trees, Tries, Skip Lists, and Spatial Indexing
 
 Hierarchical and ordered data structures are the workhorses of systems engineering.
 In Module 07 we saw how disk-based **B+Trees** and in-memory **LSM-Tree MemTables** power storage engines, and in Module 16 we saw how **Composite ASTs** evaluate boolean applicability rules.
@@ -326,7 +326,7 @@ Algorithmic operations over binary trees map onto **Preorder** (top-down bounds,
 For string keys, **Prefix Tries** and path-compressed **Radix Trees** deliver $O(L)$ prefix searches, lexicographical autocomplete, and **Longest-Prefix Match (LPM)** routing.
 For 2D geospatial coordinates, **Quad-Trees** recursively subdivide crowded quadrants into `NW, NE, SW, SE` leaves, **Geohashes** interleave coordinate bits to turn 2D cells into 1D prefix strings, and **R-Trees** balance minimum bounding rectangles on disk.
 
-To test your understanding before moving to Module 25, trace this changed case: suppose two delivery vans are parked just **10 meters apart** on opposite sides of the **Prime Meridian (`Longitude = -0.00005` and `Longitude = +0.00005`)** in London.
+To test your understanding before moving to Module 24, trace this changed case: suppose two delivery vans are parked just **10 meters apart** on opposite sides of the **Prime Meridian (`Longitude = -0.00005` and `Longitude = +0.00005`)** in London.
 Why do their **Geohash strings** differ in the **very first character** (having zero shared prefix at all!) despite being only 10 meters apart physically, and why must every production Geohash proximity search compute and query **all 9 cells (the center Geohash cell plus its 8 adjacent neighbor cells)** rather than querying only the center Geohash prefix?
 If that prime-meridian / cell-boundary edge case is not crystal clear, review **Section 4** before continuing.
 

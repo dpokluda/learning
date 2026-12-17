@@ -8,7 +8,7 @@ Both failures happen because a container is **not a miniature virtual machine**.
 It is an ordinary Linux process executing against the host kernel's scheduler and virtual-memory subsystem under **`cgroups v2`** accounting rules.
 This module connects Linux container physics directly to how `.NET 8`, `.NET 9`, and `.NET 10` size garbage-collection heaps, schedule ThreadPool work, and package rootless images.
 
-> **Prerequisites & related fundamentals:** Builds on [Module 01](./01-architecture-control-plane-and-reconciliation.md); for multi-tenant noisy-neighbor economics and resource isolation theory, see [`../principal-software-engineer/Module 21`](../principal-software-engineer/21-multi-tenant-isolation-and-noisy-neighbor-economics.md).
+> **Prerequisites & related fundamentals:** Builds on [Module 01](./01-architecture-control-plane-and-reconciliation.md); for multi-tenant noisy-neighbor containment and bulkhead isolation theory, see [`../principal-software-engineer/Module 14`](../principal-software-engineer/14-rate-limiting-throttling-and-resiliency.md).
 
 ---
 

@@ -124,7 +124,7 @@ How do width $w$ and depth $d$ control accuracy?
 
 Two properties make Count-Min Sketch a staple in distributed systems interviews:
 - **Distributed merging**: Two sketches with identical `(d, w)` and hash seeds from different servers merge simply by **adding their matrices element-wise** (`merged[r, c] = nodeA[r, c] + nodeB[r, c]`).
-- **Tracking Top-$K$ Heavy Hitters**: Pair a Count-Min Sketch with a small **Min-Heap of size $K$** (Module 25). Whenever `Increment(item)` returns an estimated count greater than the smallest item at the root of the Min-Heap, update or insert `item` in the Min-Heap.
+- **Tracking Top-$K$ Heavy Hitters**: Pair a Count-Min Sketch with a small **Min-Heap of size $K$** (Module 24). Whenever `Increment(item)` returns an estimated count greater than the smallest item at the root of the Min-Heap, update or insert `item` in the Min-Heap.
 
 ---
 

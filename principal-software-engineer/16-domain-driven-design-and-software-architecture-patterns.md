@@ -54,7 +54,7 @@ However, fifteen GoF patterns show up constantly in production systems architect
 ## 3. Fowler's Domain Logic patterns and Eric Evans's Domain-Driven Design (DDD)
 
 When structuring the business logic inside a service, Martin Fowler points out that **not every service needs the same internal architecture**[^fowler-poeaa]:
-- **Transaction Script**: Organizes each API operation as a straightforward procedural script (`Validateinput -> Query DB -> Compute -> Save DB`). For simple CRUD or pass-through microservices with shallow business rules, a clean Transaction Script is simpler and easier to maintain than an over-engineered object graph (honoring `OPINIONS.md`: *build the smallest solution that meets the present need*).
+- **Transaction Script**: Organizes each API operation as a straightforward procedural script (`ValidateInput -> Query DB -> Compute -> Save DB`). For simple CRUD or pass-through microservices with shallow business rules, a clean Transaction Script is simpler and easier to maintain than an over-engineered object graph.
 - **Domain Model + Service Layer**: When business rules involve complex state transitions, subtle invariants across multiple entities, and rich combinatorics, procedural scripts duplicate rules and drift into bugs. Here you build a rich, persistence-ignorant **Domain Model** fronted by a thin **Service Layer** (which handles authentication, opens the Unit of Work transaction, loads the domain object, calls a domain method, and commits)[^fowler-poeaa].
 
 ### Strategic Domain-Driven Design: Ubiquitous Language and Bounded Contexts

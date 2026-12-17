@@ -4,32 +4,31 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter20
 {
     [TestMethod]
-    public void Zero_dependency_stamp_cache_hydrates_snapshot_and_reconciles_overlapping_change_queue_deltas_monotonically()
+    public void Cell_local_state_cache_hydrates_snapshot_and_reconciles_overlapping_change_stream_deltas_monotonically()
     {
-        PolicySnapshot baseline = new PolicySnapshot(
+        ConfigSnapshot baseline = new ConfigSnapshot(
             SnapshotVersion: 500,
-            Rules:
+            Entries:
             [
-                new PolicyRule("pol-1", Version: 490, CompiledExpression: "sku == 'pro'"),
-                new PolicyRule("pol-2", Version: 500, CompiledExpression: "region == 'eu'")
+                new ConfigEntry("route-1", Version: 490, Value: "cell-a"),
+                new ConfigEntry("route-2", Version: 500, Value: "cell-b")
             ]);
 
-        // Out-of-order and overlapping queue events around snapshot boundary 500:
-        PolicyDeltaEvent[] deltas =
+        ConfigDeltaEvent[] deltas =
         [
-            new PolicyDeltaEvent(SequenceVersion: 498, DeltaOperation.Upsert, "pol-1", "stale-before-snapshot"),
-            new PolicyDeltaEvent(SequenceVersion: 502, DeltaOperation.Upsert, "pol-3", "os >= 10"),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-2", null),
-            new PolicyDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "pol-3", null) // Older than 502!
+            new ConfigDeltaEvent(SequenceVersion: 498, DeltaOperation.Upsert, "route-1", "stale-before-snapshot"),
+            new ConfigDeltaEvent(SequenceVersion: 502, DeltaOperation.Upsert, "route-3", "cell-c"),
+            new ConfigDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "route-2", null),
+            new ConfigDeltaEvent(SequenceVersion: 501, DeltaOperation.Delete, "route-3", null) // Older than 502!
         ];
 
-        StampDataPlaneCache stampCache = new StampDataPlaneCache();
-        stampCache.HydrateAndApplyDeltas(baseline, deltas);
+        CellLocalStateCache cellCache = new CellLocalStateCache();
+        cellCache.HydrateAndApplyDeltas(baseline, deltas);
 
-        Assert.AreEqual(502L, stampCache.CurrentCatalogVersion);
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-1", out PolicyRule? p1) && p1 is not null && p1.CompiledExpression == "sku == 'pro'");
-        Assert.IsFalse(stampCache.TryGetPolicy("pol-2", out _));
-        Assert.IsTrue(stampCache.TryGetPolicy("pol-3", out PolicyRule? p3) && p3 is not null && p3.Version == 502);
+        Assert.AreEqual(502L, cellCache.CurrentVersion);
+        Assert.IsTrue(cellCache.TryGet("route-1", out ConfigEntry? r1) && r1 is not null && r1.Value == "cell-a");
+        Assert.IsFalse(cellCache.TryGet("route-2", out _));
+        Assert.IsTrue(cellCache.TryGet("route-3", out ConfigEntry? r3) && r3 is not null && r3.Version == 502);
     }
 
     [TestMethod]
@@ -53,49 +52,49 @@ file enum DeltaOperation : byte
     Delete = 2
 }
 
-file sealed record PolicyRule(string PolicyId, long Version, string CompiledExpression);
+file sealed record ConfigEntry(string Key, long Version, string Value);
 
-file sealed record PolicySnapshot(long SnapshotVersion, IReadOnlyList<PolicyRule> Rules);
+file sealed record ConfigSnapshot(long SnapshotVersion, IReadOnlyList<ConfigEntry> Entries);
 
-file sealed record PolicyDeltaEvent(
+file sealed record ConfigDeltaEvent(
     long SequenceVersion,
     DeltaOperation Operation,
-    string PolicyId,
-    string? CompiledExpression);
+    string Key,
+    string? Value);
 
-file sealed class StampDataPlaneCache
+file sealed class CellLocalStateCache
 {
-    private Dictionary<string, PolicyRule> _activeRules = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
+    private Dictionary<string, ConfigEntry> _activeEntries = new Dictionary<string, ConfigEntry>(StringComparer.Ordinal);
 
-    public long CurrentCatalogVersion { get; private set; }
+    public long CurrentVersion { get; private set; }
 
-    public bool TryGetPolicy(string policyId, out PolicyRule? rule)
+    public bool TryGet(string key, out ConfigEntry? entry)
     {
-        return _activeRules.TryGetValue(policyId, out rule);
+        return _activeEntries.TryGetValue(key, out entry);
     }
 
-    public void HydrateAndApplyDeltas(PolicySnapshot baselineSnapshot, IEnumerable<PolicyDeltaEvent> deltaQueue)
+    public void HydrateAndApplyDeltas(ConfigSnapshot baselineSnapshot, IEnumerable<ConfigDeltaEvent> deltaStream)
     {
-        Dictionary<string, PolicyRule> state = new Dictionary<string, PolicyRule>(StringComparer.Ordinal);
+        Dictionary<string, ConfigEntry> state = new Dictionary<string, ConfigEntry>(StringComparer.Ordinal);
         long highestVersion = baselineSnapshot.SnapshotVersion;
 
-        foreach (PolicyRule rule in baselineSnapshot.Rules)
+        foreach (ConfigEntry entry in baselineSnapshot.Entries)
         {
-            state[rule.PolicyId] = rule;
-            if (rule.Version > highestVersion)
+            state[entry.Key] = entry;
+            if (entry.Version > highestVersion)
             {
-                highestVersion = rule.Version;
+                highestVersion = entry.Version;
             }
         }
 
-        foreach (PolicyDeltaEvent delta in deltaQueue.OrderBy(static d => d.SequenceVersion))
+        foreach (ConfigDeltaEvent delta in deltaStream.OrderBy(static d => d.SequenceVersion))
         {
             if (delta.SequenceVersion <= baselineSnapshot.SnapshotVersion)
             {
                 continue;
             }
 
-            if (state.TryGetValue(delta.PolicyId, out PolicyRule? existing) &&
+            if (state.TryGetValue(delta.Key, out ConfigEntry? existing) &&
                 existing.Version >= delta.SequenceVersion)
             {
                 continue;
@@ -103,11 +102,11 @@ file sealed class StampDataPlaneCache
 
             if (delta.Operation == DeltaOperation.Delete)
             {
-                state.Remove(delta.PolicyId);
+                state.Remove(delta.Key);
             }
-            else if (delta.Operation == DeltaOperation.Upsert && delta.CompiledExpression is not null)
+            else if (delta.Operation == DeltaOperation.Upsert && delta.Value is not null)
             {
-                state[delta.PolicyId] = new PolicyRule(delta.PolicyId, delta.SequenceVersion, delta.CompiledExpression);
+                state[delta.Key] = new ConfigEntry(delta.Key, delta.SequenceVersion, delta.Value);
             }
 
             if (delta.SequenceVersion > highestVersion)
@@ -116,8 +115,8 @@ file sealed class StampDataPlaneCache
             }
         }
 
-        _activeRules = state;
-        CurrentCatalogVersion = highestVersion;
+        _activeEntries = state;
+        CurrentVersion = highestVersion;
     }
 }
 

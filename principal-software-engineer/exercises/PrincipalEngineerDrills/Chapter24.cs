@@ -4,509 +4,573 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter24
 {
     [TestMethod]
-    public void Avl_tree_maintains_logarithmic_height_on_sorted_insertions_and_finds_inorder_successor()
+    public void Robin_hood_hash_table_preserves_lookup_across_tombstone_deletions()
     {
-        AvlTree tree = new AvlTree();
-        for (int i = 1; i <= 15; i++)
-        {
-            tree.Insert(i * 10);
-        }
+        RobinHoodTable table = new RobinHoodTable(capacity: 8);
+        table.Put("k1", 10);
+        table.Put("k2", 20);
+        table.Put("k3", 30);
 
-        Assert.IsTrue(tree.IsValidBst());
-        Assert.AreEqual(4, tree.Height);
-        Assert.AreEqual(80, tree.FindInorderSuccessor(70));
-        Assert.IsNull(tree.FindInorderSuccessor(150));
+        Assert.IsTrue(table.Remove("k2"));
+        Assert.IsFalse(table.TryGet("k2", out _));
+        Assert.IsTrue(table.TryGet("k1", out int v1) && v1 == 10);
+        Assert.IsTrue(table.TryGet("k3", out int v3) && v3 == 30);
     }
 
     [TestMethod]
-    public void Prefix_trie_supports_autocomplete_and_longest_prefix_match_routing()
+    public void Floyds_bottom_up_heapify_converts_unsorted_array_to_min_heap_in_linear_time()
     {
-        PrefixTrie trie = new PrefixTrie();
-        trie.Insert("10.0.");
-        trie.Insert("10.0.24.");
-        trie.Insert("10.0.24.128");
-        trie.Insert("192.168.");
+        int[] data = [45, 12, 89, 3, 27, 7, 19];
+        BinaryMinHeap.HeapifyInPlace(data);
 
-        IReadOnlyList<string> completions = trie.GetWordsWithPrefix("10.0.24.");
-        CollectionAssert.AreEqual(new[] { "10.0.24.", "10.0.24.128" }, completions.ToArray());
+        Assert.AreEqual(3, data[0]);
+        for (int i = 0; i < data.Length; i++)
+        {
+            int left = (2 * i) + 1;
+            int right = (2 * i) + 2;
+            if (left < data.Length)
+            {
+                Assert.IsLessThanOrEqualTo(data[left], data[i]);
+            }
 
-        string? longestMatch = trie.LongestPrefixMatch("10.0.24.99.1");
-        Assert.AreEqual("10.0.24.", longestMatch);
+            if (right < data.Length)
+            {
+                Assert.IsLessThanOrEqualTo(data[right], data[i]);
+            }
+        }
     }
 
     [TestMethod]
-    public void Quad_tree_subdivides_dense_quadrants_and_prunes_non_intersecting_regions_on_range_query()
+    public void Kahns_topological_sort_orders_package_dag_and_detects_cycles()
     {
-        QuadTree quadTree = new QuadTree(new BoundingBox(0, 0, 100, 100), leafCapacity: 2);
-        quadTree.Insert(new Point2D(10, 10, "gw-1"));
-        quadTree.Insert(new Point2D(12, 14, "gw-2"));
-        quadTree.Insert(new Point2D(85, 85, "gw-3"));
-        quadTree.Insert(new Point2D(11, 11, "gw-4"));
+        (int From, int To)[] validDagEdges = [(0, 1), (0, 2), (1, 3), (2, 3)];
+        IReadOnlyList<int>? order = GraphAlgorithms.TopologicalSortKahn(vertexCount: 4, validDagEdges);
 
-        List<Point2D> found = new List<Point2D>();
-        quadTree.QueryRange(new BoundingBox(5, 5, 20, 20), found);
+        Assert.IsNotNull(order);
+        Assert.HasCount(4, order);
+        Assert.AreEqual(0, order[0]);
+        Assert.AreEqual(3, order[3]);
 
-        Assert.HasCount(3, found);
-        CollectionAssert.AreEquivalent(new[] { "gw-1", "gw-2", "gw-4" }, found.Select(static p => p.Id).ToArray());
+        (int From, int To)[] cyclicEdges = [(0, 1), (1, 2), (2, 0)];
+        Assert.IsNull(GraphAlgorithms.TopologicalSortKahn(vertexCount: 3, cyclicEdges));
     }
 
     [TestMethod]
-    public void Skip_list_maintains_sorted_order_and_multi_level_search_and_iterative_inorder_traversal_succeeds()
+    public void Dijkstra_and_union_find_compute_shortest_paths_and_connected_components()
     {
-        AvlNode root = new AvlNode(4)
-        {
-            Left = new AvlNode(2) { Left = new AvlNode(1), Right = new AvlNode(3) },
-            Right = new AvlNode(6) { Left = new AvlNode(5), Right = new AvlNode(7) }
-        };
+        (int To, int Weight)[][] adj =
+        [
+            [(1, 4), (2, 1)],
+            [(3, 1)],
+            [(1, 2), (3, 5)],
+            []
+        ];
 
-        IReadOnlyList<int> iterativeInOrder = BinaryTreeAlgorithms.TraverseInOrderIterative(root);
-        CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }, iterativeInOrder.ToArray());
+        long[] dist = GraphAlgorithms.DijkstraShortestPaths(adj, source: 0);
+        CollectionAssert.AreEqual(new long[] { 0, 3, 1, 4 }, dist);
 
-        SkipList skipList = new SkipList(maxLevel: 4);
-        skipList.Insert(30, level: 2);
-        skipList.Insert(10, level: 1);
-        skipList.Insert(50, level: 3);
-        skipList.Insert(20, level: 0);
-        skipList.Insert(40, level: 1);
+        DisjointSet dsu = new DisjointSet(5);
+        Assert.IsTrue(dsu.Union(0, 1));
+        Assert.IsTrue(dsu.Union(1, 2));
+        Assert.IsFalse(dsu.Union(0, 2));
+        Assert.AreEqual(3, dsu.ComponentCount);
+    }
 
-        Assert.IsTrue(skipList.Contains(20));
-        Assert.IsTrue(skipList.Contains(50));
-        Assert.IsFalse(skipList.Contains(25));
-        CollectionAssert.AreEqual(new[] { 10, 20, 30, 40, 50 }, skipList.GetLevelZeroSorted().ToArray());
+    [TestMethod]
+    public void Production_sorting_algorithms_and_ring_buffer_and_prefix_sum_drills_produce_exact_results()
+    {
+        int[] expected = [2, 5, 9, 12, 23, 34, 41, 78];
+
+        int[] a1 = [34, 12, 78, 2, 41, 9, 23, 5];
+        SortingAlgorithms.InsertionSort(a1);
+        CollectionAssert.AreEqual(expected, a1);
+
+        int[] a2 = [34, 12, 78, 2, 41, 9, 23, 5];
+        SortingAlgorithms.MergeSort(a2);
+        CollectionAssert.AreEqual(expected, a2);
+
+        int[] a3 = [34, 12, 78, 2, 41, 9, 23, 5];
+        SortingAlgorithms.QuickSort(a3);
+        CollectionAssert.AreEqual(expected, a3);
+
+        Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([4, 2, -3, 1, 6], targetSum: 0));
+        Assert.IsTrue(PrefixSumSubarray.HasSubarrayWithSum([1, 4, 20, 3, 10, 5], targetSum: 33));
+        Assert.IsFalse(PrefixSumSubarray.HasSubarrayWithSum([1, 2, 4], targetSum: 10));
+
+        CircularRingBuffer<int> ring = new CircularRingBuffer<int>(capacityPowerOfTwo: 4);
+        Assert.IsTrue(ring.TryEnqueue(10));
+        Assert.IsTrue(ring.TryEnqueue(20));
+        Assert.IsTrue(ring.TryEnqueue(30));
+        Assert.IsTrue(ring.TryDequeue(out int first) && first == 10);
+        Assert.IsTrue(ring.TryEnqueue(40));
+        Assert.IsTrue(ring.TryEnqueue(50));
+        Assert.IsFalse(ring.TryEnqueue(60)); // Full at capacity 4 after wraparound!
+        Assert.IsTrue(ring.TryDequeue(out int second) && second == 20);
     }
 }
 
-file sealed class AvlNode
+file sealed class RobinHoodTable
 {
-    public int Key { get; }
-
-    public int Height { get; set; } = 1;
-
-    public AvlNode? Left { get; set; }
-
-    public AvlNode? Right { get; set; }
-
-    public AvlNode(int key)
+    private enum SlotState : byte
     {
-        Key = key;
-    }
-}
-
-file sealed class AvlTree
-{
-    private AvlNode? _root;
-
-    public int Height
-    {
-        get { return GetHeight(_root); }
+        Empty,
+        Occupied,
+        Tombstone
     }
 
-    public void Insert(int key)
+    private struct Slot
     {
-        _root = Insert(_root, key);
+        public SlotState State;
+        public string Key;
+        public int Value;
+        public int Psl;
     }
 
-    public bool IsValidBst()
+    private readonly Slot[] _slots;
+
+    public RobinHoodTable(int capacity)
     {
-        return IsValidBst(_root, long.MinValue, long.MaxValue);
+        _slots = new Slot[capacity];
     }
 
-    public int? FindInorderSuccessor(int key)
+    public void Put(string key, int value)
     {
-        AvlNode? curr = _root;
-        int? successor = null;
+        int idx = GetHomeIndex(key);
+        int psl = 0;
+        string curKey = key;
+        int curVal = value;
 
-        while (curr is not null)
+        while (true)
         {
-            if (key < curr.Key)
+            if (_slots[idx].State != SlotState.Occupied)
             {
-                successor = curr.Key;
-                curr = curr.Left;
-            }
-            else
-            {
-                curr = curr.Right;
-            }
-        }
-
-        return successor;
-    }
-
-    private static bool IsValidBst(AvlNode? node, long minAllowed, long maxAllowed)
-    {
-        if (node is null)
-        {
-            return true;
-        }
-
-        if (node.Key <= minAllowed || node.Key >= maxAllowed)
-        {
-            return false;
-        }
-
-        return IsValidBst(node.Left, minAllowed, node.Key) && IsValidBst(node.Right, node.Key, maxAllowed);
-    }
-
-    private static AvlNode Insert(AvlNode? node, int key)
-    {
-        if (node is null)
-        {
-            return new AvlNode(key);
-        }
-
-        if (key < node.Key)
-        {
-            node.Left = Insert(node.Left, key);
-        }
-        else if (key > node.Key)
-        {
-            node.Right = Insert(node.Right, key);
-        }
-        else
-        {
-            return node;
-        }
-
-        UpdateHeight(node);
-        int balance = GetBalance(node);
-
-        if (balance > 1 && node.Left is not null && key < node.Left.Key)
-        {
-            return RotateRight(node);
-        }
-
-        if (balance < -1 && node.Right is not null && key > node.Right.Key)
-        {
-            return RotateLeft(node);
-        }
-
-        if (balance > 1 && node.Left is not null && key > node.Left.Key)
-        {
-            node.Left = RotateLeft(node.Left);
-            return RotateRight(node);
-        }
-
-        if (balance < -1 && node.Right is not null && key < node.Right.Key)
-        {
-            node.Right = RotateRight(node.Right);
-            return RotateLeft(node);
-        }
-
-        return node;
-    }
-
-    private static int GetHeight(AvlNode? n)
-    {
-        return n?.Height ?? 0;
-    }
-
-    private static int GetBalance(AvlNode? n)
-    {
-        return n is null ? 0 : GetHeight(n.Left) - GetHeight(n.Right);
-    }
-
-    private static void UpdateHeight(AvlNode n)
-    {
-        n.Height = 1 + Math.Max(GetHeight(n.Left), GetHeight(n.Right));
-    }
-
-    private static AvlNode RotateRight(AvlNode y)
-    {
-        AvlNode x = y.Left!;
-        AvlNode? t2 = x.Right;
-        x.Right = y;
-        y.Left = t2;
-        UpdateHeight(y);
-        UpdateHeight(x);
-        return x;
-    }
-
-    private static AvlNode RotateLeft(AvlNode x)
-    {
-        AvlNode y = x.Right!;
-        AvlNode? t2 = y.Left;
-        y.Left = x;
-        x.Right = t2;
-        UpdateHeight(x);
-        UpdateHeight(y);
-        return y;
-    }
-}
-
-file sealed class TrieNode
-{
-    public SortedDictionary<char, TrieNode> Children { get; } = new SortedDictionary<char, TrieNode>();
-
-    public bool IsEndOfWord { get; set; }
-}
-
-file sealed class PrefixTrie
-{
-    private readonly TrieNode _root = new TrieNode();
-
-    public void Insert(string word)
-    {
-        TrieNode curr = _root;
-        foreach (char ch in word)
-        {
-            if (!curr.Children.TryGetValue(ch, out TrieNode? next))
-            {
-                next = new TrieNode();
-                curr.Children[ch] = next;
+                _slots[idx] = new Slot { State = SlotState.Occupied, Key = curKey, Value = curVal, Psl = psl };
+                return;
             }
 
-            curr = next;
-        }
-
-        curr.IsEndOfWord = true;
-    }
-
-    public IReadOnlyList<string> GetWordsWithPrefix(string prefix)
-    {
-        List<string> results = new List<string>();
-        TrieNode? curr = _root;
-        foreach (char ch in prefix)
-        {
-            if (!curr.Children.TryGetValue(ch, out curr))
+            if (string.Equals(_slots[idx].Key, curKey, StringComparison.Ordinal))
             {
-                return results;
+                _slots[idx].Value = curVal;
+                return;
             }
-        }
 
-        CollectWords(curr, prefix, results);
-        return results;
+            if (psl > _slots[idx].Psl)
+            {
+                (curKey, _slots[idx].Key) = (_slots[idx].Key, curKey);
+                (curVal, _slots[idx].Value) = (_slots[idx].Value, curVal);
+                (psl, _slots[idx].Psl) = (_slots[idx].Psl, psl);
+            }
+
+            idx = (idx + 1) % _slots.Length;
+            psl++;
+        }
     }
 
-    public string? LongestPrefixMatch(string query)
+    public bool TryGet(string key, out int value)
     {
-        TrieNode? curr = _root;
-        string? longest = null;
-        int len = 0;
-
-        foreach (char ch in query)
+        int idx = GetHomeIndex(key);
+        for (int probed = 0; probed < _slots.Length; probed++)
         {
-            if (!curr.Children.TryGetValue(ch, out curr))
+            if (_slots[idx].State == SlotState.Empty)
             {
                 break;
             }
 
-            len++;
-            if (curr.IsEndOfWord)
+            if (_slots[idx].State == SlotState.Occupied && string.Equals(_slots[idx].Key, key, StringComparison.Ordinal))
             {
-                longest = query.Substring(0, len);
-            }
-        }
-
-        return longest;
-    }
-
-    private static void CollectWords(TrieNode node, string currentPrefix, List<string> output)
-    {
-        if (node.IsEndOfWord)
-        {
-            output.Add(currentPrefix);
-        }
-
-        foreach ((char ch, TrieNode child) in node.Children)
-        {
-            CollectWords(child, currentPrefix + ch, output);
-        }
-    }
-}
-
-file static class BinaryTreeAlgorithms
-{
-    public static IReadOnlyList<int> TraverseInOrderIterative(AvlNode? root)
-    {
-        List<int> result = new List<int>();
-        Stack<AvlNode> stack = new Stack<AvlNode>();
-        AvlNode? curr = root;
-
-        while (curr is not null || stack.Count > 0)
-        {
-            while (curr is not null)
-            {
-                stack.Push(curr);
-                curr = curr.Left;
-            }
-
-            AvlNode popped = stack.Pop();
-            result.Add(popped.Key);
-            curr = popped.Right;
-        }
-
-        return result;
-    }
-}
-
-file sealed class SkipList
-{
-    private sealed class Node
-    {
-        public int Key { get; }
-        public Node?[] Next { get; }
-
-        public Node(int key, int maxLevel)
-        {
-            Key = key;
-            Next = new Node?[maxLevel + 1];
-        }
-    }
-
-    private readonly int _maxLevel;
-    private readonly Node _head;
-
-    public SkipList(int maxLevel)
-    {
-        _maxLevel = maxLevel;
-        _head = new Node(int.MinValue, maxLevel);
-    }
-
-    public void Insert(int key, int level)
-    {
-        int clampedLevel = Math.Clamp(level, 0, _maxLevel);
-        Node?[] update = new Node?[_maxLevel + 1];
-        Node curr = _head;
-
-        for (int lvl = _maxLevel; lvl >= 0; lvl--)
-        {
-            while (curr.Next[lvl] is not null && curr.Next[lvl]!.Key < key)
-            {
-                curr = curr.Next[lvl]!;
-            }
-
-            update[lvl] = curr;
-        }
-
-        Node inserted = new Node(key, clampedLevel);
-        for (int lvl = 0; lvl <= clampedLevel; lvl++)
-        {
-            inserted.Next[lvl] = update[lvl]!.Next[lvl];
-            update[lvl]!.Next[lvl] = inserted;
-        }
-    }
-
-    public bool Contains(int key)
-    {
-        Node curr = _head;
-        for (int lvl = _maxLevel; lvl >= 0; lvl--)
-        {
-            while (curr.Next[lvl] is not null && curr.Next[lvl]!.Key < key)
-            {
-                curr = curr.Next[lvl]!;
-            }
-        }
-
-        Node? candidate = curr.Next[0];
-        return candidate is not null && candidate.Key == key;
-    }
-
-    public IReadOnlyList<int> GetLevelZeroSorted()
-    {
-        List<int> result = new List<int>();
-        Node? curr = _head.Next[0];
-        while (curr is not null)
-        {
-            result.Add(curr.Key);
-            curr = curr.Next[0];
-        }
-
-        return result;
-    }
-}
-
-file readonly record struct Point2D(double X, double Y, string Id);
-
-file readonly record struct BoundingBox(double MinX, double MinY, double MaxX, double MaxY)
-{
-    public bool Contains(Point2D p)
-    {
-        return p.X >= MinX && p.X <= MaxX && p.Y >= MinY && p.Y <= MaxY;
-    }
-
-    public bool Intersects(BoundingBox other)
-    {
-        return !(other.MinX > MaxX || other.MaxX < MinX || other.MinY > MaxY || other.MaxY < MinY);
-    }
-}
-
-file sealed class QuadTree
-{
-    private readonly BoundingBox _boundary;
-    private readonly int _capacity;
-    private readonly List<Point2D> _points = new List<Point2D>();
-    private QuadTree[]? _children;
-
-    public QuadTree(BoundingBox boundary, int leafCapacity)
-    {
-        _boundary = boundary;
-        _capacity = leafCapacity;
-    }
-
-    public bool Insert(Point2D p)
-    {
-        if (!_boundary.Contains(p))
-        {
-            return false;
-        }
-
-        if (_points.Count < _capacity && _children is null)
-        {
-            _points.Add(p);
-            return true;
-        }
-
-        if (_children is null)
-        {
-            Subdivide();
-        }
-
-        foreach (QuadTree child in _children!)
-        {
-            if (child.Insert(p))
-            {
+                value = _slots[idx].Value;
                 return true;
             }
+
+            idx = (idx + 1) % _slots.Length;
+        }
+
+        value = 0;
+        return false;
+    }
+
+    public bool Remove(string key)
+    {
+        int idx = GetHomeIndex(key);
+        for (int probed = 0; probed < _slots.Length; probed++)
+        {
+            if (_slots[idx].State == SlotState.Empty)
+            {
+                return false;
+            }
+
+            if (_slots[idx].State == SlotState.Occupied && string.Equals(_slots[idx].Key, key, StringComparison.Ordinal))
+            {
+                _slots[idx].State = SlotState.Tombstone;
+                return true;
+            }
+
+            idx = (idx + 1) % _slots.Length;
         }
 
         return false;
     }
 
-    public void QueryRange(BoundingBox range, List<Point2D> matches)
+    private int GetHomeIndex(string key)
     {
-        if (!_boundary.Intersects(range))
+        uint h = 2166136261u;
+        foreach (char c in key)
+        {
+            h ^= c;
+            h *= 16777619u;
+        }
+
+        return (int)(h % (uint)_slots.Length);
+    }
+}
+
+file static class BinaryMinHeap
+{
+    public static void HeapifyInPlace(Span<int> array)
+    {
+        for (int i = (array.Length / 2) - 1; i >= 0; i--)
+        {
+            SiftDown(array, i, array.Length);
+        }
+    }
+
+    private static void SiftDown(Span<int> array, int idx, int length)
+    {
+        while (true)
+        {
+            int left = (2 * idx) + 1;
+            int right = (2 * idx) + 2;
+            int smallest = idx;
+
+            if (left < length && array[left] < array[smallest])
+            {
+                smallest = left;
+            }
+
+            if (right < length && array[right] < array[smallest])
+            {
+                smallest = right;
+            }
+
+            if (smallest == idx)
+            {
+                return;
+            }
+
+            (array[idx], array[smallest]) = (array[smallest], array[idx]);
+            idx = smallest;
+        }
+    }
+}
+
+file static class GraphAlgorithms
+{
+    public static IReadOnlyList<int>? TopologicalSortKahn(int vertexCount, ReadOnlySpan<(int From, int To)> edges)
+    {
+        int[] inDegree = new int[vertexCount];
+        List<int>[] adj = new List<int>[vertexCount];
+        for (int i = 0; i < vertexCount; i++)
+        {
+            adj[i] = new List<int>();
+        }
+
+        foreach ((int u, int v) in edges)
+        {
+            adj[u].Add(v);
+            inDegree[v]++;
+        }
+
+        Queue<int> ready = new Queue<int>();
+        for (int i = 0; i < vertexCount; i++)
+        {
+            if (inDegree[i] == 0)
+            {
+                ready.Enqueue(i);
+            }
+        }
+
+        List<int> order = new List<int>(vertexCount);
+        while (ready.Count > 0)
+        {
+            int u = ready.Dequeue();
+            order.Add(u);
+            foreach (int v in adj[u])
+            {
+                inDegree[v]--;
+                if (inDegree[v] == 0)
+                {
+                    ready.Enqueue(v);
+                }
+            }
+        }
+
+        return order.Count == vertexCount ? order : null;
+    }
+
+    public static long[] DijkstraShortestPaths((int To, int Weight)[][] adj, int source)
+    {
+        long[] dist = new long[adj.Length];
+        Array.Fill(dist, long.MaxValue);
+        dist[source] = 0;
+
+        PriorityQueue<int, long> pq = new PriorityQueue<int, long>();
+        pq.Enqueue(source, 0);
+
+        while (pq.TryDequeue(out int u, out long d))
+        {
+            if (d > dist[u])
+            {
+                continue;
+            }
+
+            foreach ((int v, int w) in adj[u])
+            {
+                long candidate = dist[u] + w;
+                if (candidate < dist[v])
+                {
+                    dist[v] = candidate;
+                    pq.Enqueue(v, candidate);
+                }
+            }
+        }
+
+        return dist;
+    }
+}
+
+file static class SortingAlgorithms
+{
+    public static void InsertionSort(Span<int> a)
+    {
+        for (int i = 1; i < a.Length; i++)
+        {
+            int v = a[i];
+            int j = i;
+            while (j > 0 && v < a[j - 1])
+            {
+                a[j] = a[j - 1];
+                j--;
+            }
+
+            a[j] = v;
+        }
+    }
+
+    public static void MergeSort(Span<int> a)
+    {
+        if (a.Length <= 1)
         {
             return;
         }
 
-        foreach (Point2D p in _points)
+        int[] temp = new int[a.Length];
+        MergeSortRecursive(a, temp, 0, a.Length - 1);
+    }
+
+    private static void MergeSortRecursive(Span<int> a, int[] temp, int left, int right)
+    {
+        if (left >= right)
         {
-            if (range.Contains(p))
-            {
-                matches.Add(p);
-            }
+            return;
         }
 
-        if (_children is not null)
+        int mid = left + ((right - left) / 2);
+        MergeSortRecursive(a, temp, left, mid);
+        MergeSortRecursive(a, temp, mid + 1, right);
+
+        for (int k = left; k <= right; k++)
         {
-            foreach (QuadTree child in _children)
+            temp[k] = a[k];
+        }
+
+        int i = left;
+        int j = mid + 1;
+        for (int k = left; k <= right; k++)
+        {
+            if (i > mid)
             {
-                child.QueryRange(range, matches);
+                a[k] = temp[j++];
+            }
+            else if (j > right)
+            {
+                a[k] = temp[i++];
+            }
+            else if (temp[i] <= temp[j])
+            {
+                a[k] = temp[i++];
+            }
+            else
+            {
+                a[k] = temp[j++];
             }
         }
     }
 
-    private void Subdivide()
+    public static void QuickSort(Span<int> a)
     {
-        double midX = (_boundary.MinX + _boundary.MaxX) / 2.0;
-        double midY = (_boundary.MinY + _boundary.MaxY) / 2.0;
+        if (a.Length > 1)
+        {
+            QuickSortRecursive(a, 0, a.Length - 1);
+        }
+    }
 
-        _children =
-        [
-            new QuadTree(new BoundingBox(_boundary.MinX, midY, midX, _boundary.MaxY), _capacity),
-            new QuadTree(new BoundingBox(midX, midY, _boundary.MaxX, _boundary.MaxY), _capacity),
-            new QuadTree(new BoundingBox(_boundary.MinX, _boundary.MinY, midX, midY), _capacity),
-            new QuadTree(new BoundingBox(midX, _boundary.MinY, _boundary.MaxX, midY), _capacity)
-        ];
+    private static void QuickSortRecursive(Span<int> a, int left, int right)
+    {
+        if (left >= right)
+        {
+            return;
+        }
+
+        int pivot = a[left + ((right - left) / 2)];
+        int i = left;
+        int j = right;
+        while (i <= j)
+        {
+            while (a[i] < pivot)
+            {
+                i++;
+            }
+
+            while (a[j] > pivot)
+            {
+                j--;
+            }
+
+            if (i <= j)
+            {
+                (a[i], a[j]) = (a[j], a[i]);
+                i++;
+                j--;
+            }
+        }
+
+        if (left < j)
+        {
+            QuickSortRecursive(a, left, j);
+        }
+
+        if (i < right)
+        {
+            QuickSortRecursive(a, i, right);
+        }
+    }
+}
+
+file static class PrefixSumSubarray
+{
+    public static bool HasSubarrayWithSum(ReadOnlySpan<int> arr, long targetSum = 0)
+    {
+        HashSet<long> seenPrefixes = new HashSet<long> { 0L };
+        long runningSum = 0;
+        foreach (int x in arr)
+        {
+            runningSum += x;
+            if (seenPrefixes.Contains(runningSum - targetSum))
+            {
+                return true;
+            }
+
+            seenPrefixes.Add(runningSum);
+        }
+
+        return false;
+    }
+}
+
+file sealed class CircularRingBuffer<T>
+{
+    private readonly T[] _buffer;
+    private readonly int _mask;
+    private int _head;
+    private int _tail;
+    private int _count;
+
+    public CircularRingBuffer(int capacityPowerOfTwo)
+    {
+        _buffer = new T[capacityPowerOfTwo];
+        _mask = capacityPowerOfTwo - 1;
+    }
+
+    public bool TryEnqueue(T item)
+    {
+        if (_count == _buffer.Length)
+        {
+            return false;
+        }
+
+        _buffer[_tail] = item;
+        _tail = (_tail + 1) & _mask;
+        _count++;
+        return true;
+    }
+
+    public bool TryDequeue(out T? item)
+    {
+        if (_count == 0)
+        {
+            item = default;
+            return false;
+        }
+
+        item = _buffer[_head];
+        _head = (_head + 1) & _mask;
+        _count--;
+        return true;
+    }
+}
+
+file sealed class DisjointSet
+{
+    private readonly int[] _parent;
+    private readonly int[] _rank;
+
+    public int ComponentCount { get; private set; }
+
+    public DisjointSet(int size)
+    {
+        _parent = new int[size];
+        _rank = new int[size];
+        ComponentCount = size;
+        for (int i = 0; i < size; i++)
+        {
+            _parent[i] = i;
+        }
+    }
+
+    public int Find(int x)
+    {
+        if (_parent[x] != x)
+        {
+            _parent[x] = Find(_parent[x]);
+        }
+
+        return _parent[x];
+    }
+
+    public bool Union(int a, int b)
+    {
+        int rootA = Find(a);
+        int rootB = Find(b);
+        if (rootA == rootB)
+        {
+            return false;
+        }
+
+        if (_rank[rootA] < _rank[rootB])
+        {
+            _parent[rootA] = rootB;
+        }
+        else if (_rank[rootA] > _rank[rootB])
+        {
+            _parent[rootB] = rootA;
+        }
+        else
+        {
+            _parent[rootB] = rootA;
+            _rank[rootA]++;
+        }
+
+        ComponentCount--;
+        return true;
     }
 }

@@ -4,7 +4,7 @@ In a 60-minute system-design interview, success comes from driving a structured 
 
 This capstone walks through our running example (**`Meridian`**) the way you would present and defend it on a whiteboard.
 
-> **Related fundamentals:** Pair this walkthrough with the six-phase system-design framework in [`../principal-software-engineer/Module 27`](../principal-software-engineer/27-system-design-methodology-and-architecture-reviews.md).
+> **Related fundamentals:** Pair this walkthrough with the six-phase system-design framework in [`../principal-software-engineer/Module 26`](../principal-software-engineer/26-system-design-methodology-and-architecture-reviews.md).
 
 ---
 

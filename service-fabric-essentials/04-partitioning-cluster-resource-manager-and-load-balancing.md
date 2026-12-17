@@ -5,7 +5,7 @@ Service Fabric's **Cluster Resource Manager (`CRM`)** inverts that model: **beca
 
 Getting horizontal scale right on Service Fabric requires two upfront decisions you cannot casually patch later: **choosing an immutable partition count and hash key that prevent hot shards**, and **reporting dynamic per-partition C# load metrics so `CRM` does not stack three noisy enterprise `Primary`s onto the same VM**.
 
-> **Prerequisites & related fundamentals:** Builds on [Module 02](./02-programming-models-lifecycle-and-partition-routing.md) and [Module 03](./03-stateful-replication-reliable-collections-and-transactions.md); see [`../principal-software-engineer/Module 09`](../principal-software-engineer/09-data-partitioning-and-hashing-schemes.md) and [`Module 21`](../principal-software-engineer/21-multi-tenant-isolation-and-noisy-neighbor-economics.md).
+> **Prerequisites & related fundamentals:** Builds on [Module 02](./02-programming-models-lifecycle-and-partition-routing.md) and [Module 03](./03-stateful-replication-reliable-collections-and-transactions.md); see [`../principal-software-engineer/Module 09`](../principal-software-engineer/09-data-partitioning-and-hashing-schemes.md) and [`Module 14`](../principal-software-engineer/14-rate-limiting-throttling-and-resiliency.md).
 
 ---
 

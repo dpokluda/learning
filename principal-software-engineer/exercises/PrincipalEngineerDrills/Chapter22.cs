@@ -4,148 +4,159 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter22
 {
     [TestMethod]
-    public void Tail_based_trace_sampler_routes_same_trace_to_same_collector_and_retains_all_errors_and_outliers()
+    public void Mcp_tool_schema_gatekeeper_rejects_mutating_calls_from_readonly_agents_and_catches_hallucinated_args()
     {
-        TailBasedTraceSampler sampler = new TailBasedTraceSampler(
-            slowLatencyThresholdMs: 200,
-            baselineSampleProbability: 0.0); // 0% baseline proves retention is purely error/latency-driven here
+        McpToolSchemaGatekeeper queryTool = new McpToolSchemaGatekeeper(
+            toolName: "query_stamp_telemetry",
+            isMutatingTool: false,
+            specs: [new McpToolParameterSpec("lookbackMinutes", Required: true, MinIntValue: 1, MaxIntValue: 120)]);
 
-        string traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
-        int collectorFromGateway = TailBasedTraceSampler.SelectCollectorNode(traceId, collectorCount: 16);
-        int collectorFromWorker = TailBasedTraceSampler.SelectCollectorNode(traceId, collectorCount: 16);
-        Assert.AreEqual(collectorFromGateway, collectorFromWorker);
+        McpToolSchemaGatekeeper deleteTool = new McpToolSchemaGatekeeper(
+            toolName: "delete_stamp_deployment",
+            isMutatingTool: true,
+            specs: [new McpToolParameterSpec("deploymentId", Required: true)]);
 
-        TraceSpanRecord[] healthyFastTrace =
-        [
-            new TraceSpanRecord(traceId, "span-1", DurationMs: 12, IsError: false),
-            new TraceSpanRecord(traceId, "span-2", DurationMs: 8, IsError: false)
-        ];
-        Assert.IsFalse(sampler.ShouldRetainTrace(healthyFastTrace));
+        // 1. Read-only agent blocked from calling mutating tool:
+        (bool mutatingAllowed, string? mutatingErr) = deleteTool.ValidateToolCall(
+            new Dictionary<string, int> { ["deploymentId"] = 10 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(mutatingAllowed);
+        StringAssert.Contains(mutatingErr, "SecurityDenied");
 
-        TraceSpanRecord[] downstreamErrorTrace =
-        [
-            new TraceSpanRecord(traceId, "span-1", DurationMs: 15, IsError: false),
-            new TraceSpanRecord(traceId, "span-2", DurationMs: 4, IsError: true)
-        ];
-        Assert.IsTrue(sampler.ShouldRetainTrace(downstreamErrorTrace));
+        // 2. Hallucinated parameter rejected:
+        (bool hallucinatedAllowed, string? hallucinatedErr) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 30, ["inventedParam"] = 1 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(hallucinatedAllowed);
+        StringAssert.Contains(hallucinatedErr, "HallucinatedParameter");
 
-        TraceSpanRecord[] tailLatencyTrace =
-        [
-            new TraceSpanRecord(traceId, "span-1", DurationMs: 245, IsError: false),
-            new TraceSpanRecord(traceId, "span-2", DurationMs: 190, IsError: false)
-        ];
-        Assert.IsTrue(sampler.ShouldRetainTrace(tailLatencyTrace));
+        // 3. Out-of-bounds parameter rejected with self-correcting guidance:
+        (bool unboundedAllowed, string? unboundedErr) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 10_000 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsFalse(unboundedAllowed);
+        StringAssert.Contains(unboundedErr, "OutOfBounds");
+
+        // 4. Valid bounded call succeeds:
+        (bool validAllowed, _) = queryTool.ValidateToolCall(
+            new Dictionary<string, int> { ["lookbackMinutes"] = 60 },
+            callerIsReadOnlyAgent: true);
+        Assert.IsTrue(validAllowed);
     }
 
     [TestMethod]
-    public void Multi_window_slo_burn_rate_alerts_during_active_outage_and_clears_promptly_after_recovery()
+    public void Reciprocal_rank_fusion_ranks_consensus_document_above_single_retriever_outlier()
     {
-        const double slo = 0.999; // 0.1% monthly error budget
+        // Doc-B is #1 in lexical BM25, but #5 in semantic search (1/61 + 1/65 = 0.03178).
+        // Doc-C is #5 in lexical BM25, and #1 in semantic search (1/65 + 1/61 = 0.03178).
+        // Doc-A is #2 in BOTH lexical BM25 and semantic search (2/62 = 0.03226) -> Consensus winner!
+        string[] lexicalRanking = ["doc-B", "doc-A", "doc-D", "doc-E", "doc-C"];
+        string[] semanticRanking = ["doc-C", "doc-A", "doc-D", "doc-E", "doc-B"];
 
-        // Active 5% error outage across both 1h (e.g., 6m into spike -> 0.5% 1h avg = 5x, or sustained 2% 1h avg = 20x) and 5m (5% = 50x)
-        (bool pageDuringOutage, double longBurnActive, double shortBurnActive) =
-            SloBurnRateEvaluator.EvaluateMultiWindowPage(
-                sloTarget: slo,
-                longWindowErrors: 2_000,
-                longWindowTotal: 100_000,
-                shortWindowErrors: 500,
-                shortWindowTotal: 10_000,
-                burnRateThreshold: 14.4);
+        IReadOnlyList<(string DocId, double RrfScore)> fused = HybridRrfRetriever.FuseRankedLists(
+            lexicalRanking,
+            semanticRanking,
+            k: 60);
 
-        Assert.IsTrue(pageDuringOutage);
-        Assert.AreEqual(20.0, longBurnActive, delta: 0.001);
-        Assert.AreEqual(50.0, shortBurnActive, delta: 0.001);
-
-        // 10 minutes after rollback: 1h window still holds the historical 2,000 errors (20x burn),
-        // but 5m confirmation window has 0 errors (0x burn) -> alert stops paging immediately!
-        (bool pageAfterRecovery, double longBurnRecovered, double shortBurnRecovered) =
-            SloBurnRateEvaluator.EvaluateMultiWindowPage(
-                sloTarget: slo,
-                longWindowErrors: 2_000,
-                longWindowTotal: 100_000,
-                shortWindowErrors: 0,
-                shortWindowTotal: 10_000,
-                burnRateThreshold: 14.4);
-
-        Assert.IsFalse(pageAfterRecovery);
-        Assert.AreEqual(20.0, longBurnRecovered, delta: 0.001);
-        Assert.AreEqual(0.0, shortBurnRecovered, delta: 0.001);
+        Assert.AreEqual("doc-A", fused[0].DocId);
+        Assert.AreEqual(2.0 / 62.0, fused[0].RrfScore, 0.00001);
     }
 }
 
-file readonly record struct TraceSpanRecord(
-    string TraceId,
-    string SpanId,
-    int DurationMs,
-    bool IsError);
+file sealed record McpToolParameterSpec(
+    string Name,
+    bool Required,
+    int? MinIntValue = null,
+    int? MaxIntValue = null);
 
-file sealed class TailBasedTraceSampler
+file sealed class McpToolSchemaGatekeeper
 {
-    private readonly int _slowLatencyThresholdMs;
-    private readonly uint _baselineSampleCeiling;
+    private readonly string _toolName;
+    private readonly bool _isMutatingTool;
+    private readonly Dictionary<string, McpToolParameterSpec> _paramSpecs =
+        new Dictionary<string, McpToolParameterSpec>(StringComparer.Ordinal);
 
-    public TailBasedTraceSampler(int slowLatencyThresholdMs, double baselineSampleProbability)
+    public McpToolSchemaGatekeeper(string toolName, bool isMutatingTool, IEnumerable<McpToolParameterSpec> specs)
     {
-        _slowLatencyThresholdMs = slowLatencyThresholdMs;
-        _baselineSampleCeiling = (uint)(baselineSampleProbability * uint.MaxValue);
-    }
-
-    public static int SelectCollectorNode(string traceId, int collectorCount)
-    {
-        uint hash = HashTraceId(traceId);
-        return (int)(hash % (uint)collectorCount);
-    }
-
-    public bool ShouldRetainTrace(ReadOnlySpan<TraceSpanRecord> completedTraceSpans)
-    {
-        if (completedTraceSpans.IsEmpty)
+        _toolName = toolName;
+        _isMutatingTool = isMutatingTool;
+        foreach (McpToolParameterSpec spec in specs)
         {
-            return false;
+            _paramSpecs[spec.Name] = spec;
+        }
+    }
+
+    public (bool IsValid, string? ErrorMessage) ValidateToolCall(
+        IReadOnlyDictionary<string, int> intArgs,
+        bool callerIsReadOnlyAgent)
+    {
+        if (callerIsReadOnlyAgent && _isMutatingTool)
+        {
+            return (false, $"SecurityDenied: Tool '{_toolName}' is a mutating tool and cannot be invoked by a read-only agent.");
         }
 
-        foreach (TraceSpanRecord span in completedTraceSpans)
+        foreach (string argName in intArgs.Keys)
         {
-            if (span.IsError || span.DurationMs >= _slowLatencyThresholdMs)
+            if (!_paramSpecs.ContainsKey(argName))
             {
-                return true;
+                return (false, $"HallucinatedParameter: Unknown argument '{argName}' for tool '{_toolName}'.");
             }
         }
 
-        uint hash = HashTraceId(completedTraceSpans[0].TraceId);
-        return hash < _baselineSampleCeiling;
-    }
-
-    private static uint HashTraceId(string traceId)
-    {
-        uint h = 2166136261u;
-        foreach (char c in traceId)
+        foreach (McpToolParameterSpec spec in _paramSpecs.Values)
         {
-            h ^= c;
-            h *= 16777619u;
+            if (!intArgs.TryGetValue(spec.Name, out int val))
+            {
+                if (spec.Required)
+                {
+                    return (false, $"MissingRequiredParameter: '{spec.Name}' is required for tool '{_toolName}'.");
+                }
+
+                continue;
+            }
+
+            if (spec.MinIntValue.HasValue && val < spec.MinIntValue.Value)
+            {
+                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be >= {spec.MinIntValue.Value}.");
+            }
+
+            if (spec.MaxIntValue.HasValue && val > spec.MaxIntValue.Value)
+            {
+                return (false, $"OutOfBounds: '{spec.Name}' ({val}) must be <= {spec.MaxIntValue.Value}.");
+            }
         }
 
-        return h;
+        return (true, null);
     }
 }
 
-file static class SloBurnRateEvaluator
+file static class HybridRrfRetriever
 {
-    public static (bool ShouldPage, double LongBurnRate, double ShortBurnRate) EvaluateMultiWindowPage(
-        double sloTarget,
-        long longWindowErrors,
-        long longWindowTotal,
-        long shortWindowErrors,
-        long shortWindowTotal,
-        double burnRateThreshold = 14.4)
+    public static IReadOnlyList<(string DocId, double RrfScore)> FuseRankedLists(
+        IReadOnlyList<string> lexicalRankedDocIds,
+        IReadOnlyList<string> semanticRankedDocIds,
+        int k = 60)
     {
-        double errorBudget = 1.0 - sloTarget;
-        double longErrorRatio = longWindowTotal == 0 ? 0.0 : (double)longWindowErrors / longWindowTotal;
-        double shortErrorRatio = shortWindowTotal == 0 ? 0.0 : (double)shortWindowErrors / shortWindowTotal;
+        Dictionary<string, double> scores = new Dictionary<string, double>(StringComparer.Ordinal);
 
-        double longBurn = longErrorRatio / errorBudget;
-        double shortBurn = shortErrorRatio / errorBudget;
+        for (int i = 0; i < lexicalRankedDocIds.Count; i++)
+        {
+            string docId = lexicalRankedDocIds[i];
+            int rank = i + 1;
+            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
+        }
 
-        bool shouldPage = longBurn >= burnRateThreshold && shortBurn >= burnRateThreshold;
-        return (shouldPage, longBurn, shortBurn);
+        for (int i = 0; i < semanticRankedDocIds.Count; i++)
+        {
+            string docId = semanticRankedDocIds[i];
+            int rank = i + 1;
+            scores[docId] = scores.GetValueOrDefault(docId) + (1.0 / (k + rank));
+        }
+
+        return scores
+            .Select(static kvp => (DocId: kvp.Key, RrfScore: kvp.Value))
+            .OrderByDescending(static item => item.RrfScore)
+            .ThenBy(static item => item.DocId, StringComparer.Ordinal)
+            .ToList();
     }
 }

@@ -8,7 +8,7 @@ Senior interviewers (especially at Microsoft) almost always follow up on **day-t
 
 This module covers the three operational pillars used across large-scale Azure services: **Deployment Stamps**, **Safe Deployment Practices (`SDP`)**, and **Azure Observability (`OpenTelemetry`, `Azure Monitor`, and `KQL`)**.
 
-> **Related fundamentals:** See [`../principal-software-engineer/Module 20`](../principal-software-engineer/20-control-plane-vs-data-plane-and-cell-architectures.md), [`Module 21`](../principal-software-engineer/21-multi-tenant-isolation-and-noisy-neighbor-economics.md), and [`Module 22`](../principal-software-engineer/22-observability-distributed-tracing-and-slo-engineering.md).
+> **Related fundamentals:** See [`../principal-software-engineer/Module 14`](../principal-software-engineer/14-rate-limiting-throttling-and-resiliency.md), [`Module 20`](../principal-software-engineer/20-control-plane-vs-data-plane-and-cell-architectures.md), and [`Module 21`](../principal-software-engineer/21-observability-distributed-tracing-and-slo-engineering.md).
 
 ---
 

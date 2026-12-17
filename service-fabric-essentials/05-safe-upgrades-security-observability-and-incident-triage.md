@@ -5,7 +5,7 @@ In production, however, two gaps routinely bite engineering teams: shipping upgr
 
 This module covers monitored upgrade timers and custom C# health gates, zero-secret security on `SFMC` (Entra ID, Managed Identities, and Common Name certificate rotation), `.NET` OpenTelemetry integration, and a 2 AM live-site runbook for `ReplicationQueueFull`, stuck `InBuild` replicas, and `QuorumLoss`.
 
-> **Prerequisites & related fundamentals:** Builds on [Module 01](./01-cluster-architecture-rings-and-managed-clusters.md) and [Module 03](./03-stateful-replication-reliable-collections-and-transactions.md); see [`../azure-essentials/Module 04`](../azure-essentials/04-entra-id-managed-identities-and-key-vault.md), [`Module 08`](../azure-essentials/08-deployment-stamps-safe-rollouts-and-observability.md), and [`../principal-software-engineer/Module 22`](../principal-software-engineer/22-observability-distributed-tracing-and-slo-engineering.md).
+> **Prerequisites & related fundamentals:** Builds on [Module 01](./01-cluster-architecture-rings-and-managed-clusters.md) and [Module 03](./03-stateful-replication-reliable-collections-and-transactions.md); see [`../azure-essentials/Module 04`](../azure-essentials/04-entra-id-managed-identities-and-key-vault.md), [`Module 08`](../azure-essentials/08-deployment-stamps-safe-rollouts-and-observability.md), and [`../principal-software-engineer/Module 21`](../principal-software-engineer/21-observability-distributed-tracing-and-slo-engineering.md).
 
 ---
 

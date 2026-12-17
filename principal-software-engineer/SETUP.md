@@ -40,10 +40,10 @@ dotnet test --no-restore
 
 ## 3. Project layout and C# conventions
 
-The runnable verification project lives in [`exercises/PrincipalEngineerDrills/`](./exercises/PrincipalEngineerDrills/) and follows the engineering conventions in `OPINIONS.md`:
-- **File-scoped namespaces** (`namespace PrincipalEngineerDrills;`) and explicit block braces on all control-flow statements (`if`, `else`, `for`, ` foreach`, `while`).
+The runnable verification project lives in [`exercises/PrincipalEngineerDrills/`](./exercises/PrincipalEngineerDrills/) and uses straightforward, dependency-free C#:
+- **File-scoped namespaces** (`namespace PrincipalEngineerDrills;`) and explicit block braces on all control-flow statements (`if`, `else`, `for`, `foreach`, `while`).
 - **Classical, state-based unit tests**: No mocking frameworks (`Moq`, `NSubstitute`, etc.) are used anywhere. Where time, network transport, or storage faults are needed to prove an invariant (such as lease expiration, token-bucket refill, or zombie-leader fencing), the tests use small, deterministic in-memory fakes (`FakeClock`, `SimulatedStorageServer`, etc.).
-- **Self-contained chapter files**: Each chapter's test suite (`Chapter01.cs` through `Chapter28.cs`) lives in the same project and uses C#'s `file` access modifier on helper types so that domain concepts like `Node`, `LogEntry`, or `ConsistentHashRing` never collide across chapters.
+- **Self-contained chapter files**: Each chapter's test suite (`Chapter01.cs` through `Chapter26.cs`) lives in the same project and uses C#'s `file` access modifier on helper types so that domain concepts like `Node`, `LogEntry`, or `ConsistentHashRing` never collide across chapters.
 - **Parallel test execution**: `MSTestSettings.cs` enables `[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]`, so the entire suite executes in well under a second.
 
 To run the tests for a single module while working through [`exercises/EXERCISE-COMPANION.md`](./exercises/EXERCISE-COMPANION.md), filter by class name:

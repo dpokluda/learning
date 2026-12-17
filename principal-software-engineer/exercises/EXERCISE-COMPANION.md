@@ -1,7 +1,7 @@
-# Exercise Companion: Sections 01 to 28
+# Exercise Companion: Sections 01 to 26
 
 > Read [`00-HOW-TO-USE.md`](./00-HOW-TO-USE.md) first.
-> For each module, answer the **Part A (Active Recall Questionnaire)** in writing with the module closed, then complete the **Part B (Hands-On C# Coding Drill)** until your unit tests pass, and finally compare your work against [`ANSWER-BOOK.md`](./ANSWER-BOOK.md).
+> For each module, answer the **Part A (Active Recall Questionnaire)** with the module closed, optionally complete the **Part B (Hands-On C# Coding Drill)** until your unit tests pass, and compare your work against [`ANSWER-BOOK.md`](./ANSWER-BOOK.md).
 
 ## Exercise Index
 
@@ -20,21 +20,19 @@
 | [Section 11](#section-11-networking-proxies-and-real-time-protocols) | 11 Networking & Real-Time | Power of Two Random Choices (`P2C`) steers load away from busy/unhealthy servers; Server-Sent Events (`SSE`) resume losslessly from `Last-Event-ID`. |
 | [Section 12](#section-12-distributed-identity-authorization-and-cryptography) | 12 Identity, AuthZ & Crypto | Zanzibar `zookie` watermarks defeat the New Enemy stale-replica leak; KMS Envelope Encryption caches `DEK`s locally and survives `KEK` rotation. |
 | [Section 13](#section-13-caching-architectures-and-failure-modes) | 13 Caching & Failure Modes | Hash-map + doubly linked list achieves $O(1)$ LRU eviction; Cache Lease Tokens prevent slow cold-miss readers from poisoning the cache after a concurrent write invalidation. |
-| [Section 14](#section-14-rate-limiting-throttling-and-resiliency) | 14 Rate Limiting & Resiliency | Token Buckets allow bursts up to $B$ at rate $r$; Sliding Window Counters prevent $2\times$ boundary spikes in $O(1)$ space; Circuit Breakers transition `Closed -> Open -> Half-Open -> Closed`. |
+| [Section 14](#section-14-rate-limiting-throttling-and-resiliency) | 14 Rate Limiting & Resiliency | Token Buckets allow bursts up to $B$ at rate $r$; Sliding Window Counters prevent $2\times$ boundary spikes; Circuit Breakers guard downstreams; Deficit Round-Robin prevents noisy-neighbor queue starvation. |
 | [Section 15](#section-15-microservices-messaging-and-event-driven-architecture) | 15 Microservices & Messaging | Pattern-matched routing selects the most specific rule; Transactional Outbox + Idempotent Inbox gives exact-once processing; Saga Orchestrators compensate in reverse order on failure. |
 | [Section 16](#section-16-domain-driven-design-and-software-architecture-patterns) | 16 DDD & Architecture Patterns | Composite AST rules evaluate applicability locally without external RPCs; Regional Privacy Mapping Tables pseudonymize EU customer IDs before global logging. |
 | [Section 17](#section-17-distributed-file-systems-and-coordination-gfs-hdfs-and-chubby) | 17 GFS, HDFS & Chubby | GFS Primary ChunkServers pad chunks at the 64 MB boundary and serialize `RecordAppend` offsets; Chubby sessions survive Master failover via the 45s Jeopardy grace period and validate Sequencers. |
 | [Section 18](#section-18-wide-column-and-dynamo-family-stores-bigtable-dynamo-and-cassandra) | 18 BigTable, Dynamo & Cassandra | BigTable's 3-level hierarchy resolves tablets in $\le 3$ hops (0 when cached); Cassandra hashes `PartitionKey` and sorts `ClusteringKey` for intra-partition range scans. |
 | [Section 19](#section-19-distributed-streaming-and-log-centric-systems-kafka) | 19 Apache Kafka | Partition Leaders expose records only up to the ISR High-Water Mark (`HWM`), deduplicate Idempotent Producer `(PID, SeqNum)` batches, and cap active group consumers at partition count. |
-| [Section 20](#section-20-control-plane-vs-data-plane-and-cell-based-architectures) | 20 Control/Data Plane & Cells | Zero-dependency stamp caches hydrate snapshots and replay incremental delta queues with version monotonicity; Shuffle Sharding yields $\binom{N}{k}$ virtual shards. |
-| [Section 21](#section-21-multi-tenant-isolation-and-noisy-neighbor-economics) | 21 Multi-Tenant Isolation | Tenant batch coalescing eliminates multi-tenant fan-out flush amplification; Deficit Round-Robin (`DRR`) prevents mega-tenants from starving small tenants. |
-| [Section 22](#section-22-observability-distributed-tracing-and-slo-engineering) | 22 Observability, Tracing & SLOs | Consistent-hash Tail-Based Samplers retain `100%` of error/slow traces; paired `1h + 5m` Multi-Window Burn-Rate alerts fire accurately and reset promptly. |
-| [Section 23](#section-23-production-ai-and-agentic-engineering-systems) | 23 Production AI & MCP | MCP tool schema gatekeepers block mutating calls from read-only agents and catch hallucinated/unbounded args; Reciprocal Rank Fusion (`RRF`) combines lexical and semantic search. |
-| [Section 24](#section-24-trees-tries-and-spatial-indexing) | 24 Trees, Tries, Skip Lists & Spatial | AVL rotations keep sorted inserts balanced in $O(\log N)$; Skip Lists search across multi-level forward pointers; Prefix Tries resolve autocomplete and LPM; Quad-Trees subdivide 2D space. |
-| [Section 25](#section-25-hash-tables-heaps-and-graphs) | 25 Hash Tables, Ring Buffers, Heaps & Graphs | Robin Hood open addressing preserves probes across Tombstones; Floyd's `Heapify` runs in $O(N)$; Insertion, Merge, and QuickSort sort in place/buffer; Ring Buffers, Kahn's Topological Sort, Dijkstra, and Union-Find solve queuing and graph dependencies. |
-| [Section 26](#section-26-dynamic-programming-greedy-algorithms-and-coding-patterns) | 26 DP, Greedy & Coding Patterns | Backward 1D tabulation solves 0/1 Knapsack in $O(C)$ space; Earliest-Finish Greedy and Prim's MST solve interval and spanning-tree optimization; Monotonic Stack, Sliding Window, and Two Heaps run in optimal bounds. |
-| [Section 27](#section-27-system-design-methodology-and-architecture-reviews) | 27 System Design Methodology | Deterministic canary hashing (`Hash(RolloutId:DeviceId) % 100`) guarantees monotonic cohort expansion (`1% -> 10% -> 50%`), paired with Priority Load Shedding (`P0/P1/P2`). |
-| [Section 28](#section-28-principal-leadership-and-behavioral-execution) | 28 Principal Leadership | Architecture governance forbids Tier-1 services from taking synchronous hot-path dependencies on Tier-2/3 services and halts negative-ROI platform convergences. |
+| [Section 20](#section-20-control-plane-vs-data-plane-and-cell-based-architectures) | 20 Control/Data Plane & Cells | Cell-local state caches hydrate snapshots and replay incremental change streams with version monotonicity; Shuffle Sharding yields $\binom{N}{k}$ virtual shards. |
+| [Section 21](#section-21-observability-distributed-tracing-and-slo-engineering) | 21 Observability, Tracing & SLOs | Consistent-hash Tail-Based Samplers retain `100%` of error/slow traces; paired `1h + 5m` Multi-Window Burn-Rate alerts fire accurately and reset promptly. |
+| [Section 22](#section-22-production-ai-and-agentic-systems) | 22 Production AI & Agentic Systems | MCP tool schema gatekeepers block mutating calls from read-only agents and catch hallucinated/unbounded args; Reciprocal Rank Fusion (`RRF`) combines lexical and semantic search. |
+| [Section 23](#section-23-trees-tries-and-spatial-indexing) | 23 Trees, Tries, Skip Lists & Spatial | AVL rotations keep sorted inserts balanced in $O(\log N)$; Skip Lists search across multi-level forward pointers; Prefix Tries resolve autocomplete and LPM; Quad-Trees subdivide 2D space. |
+| [Section 24](#section-24-hash-tables-heaps-and-graphs) | 24 Hash Tables, Ring Buffers, Heaps & Graphs | Robin Hood open addressing preserves probes across Tombstones; Floyd's `Heapify` runs in $O(N)$; Insertion, Merge, and QuickSort sort in place/buffer; Ring Buffers, Kahn's Topological Sort, Dijkstra, and Union-Find solve queuing and graph dependencies. |
+| [Section 25](#section-25-dynamic-programming-greedy-algorithms-and-coding-patterns) | 25 DP, Greedy & Coding Patterns | Backward 1D tabulation solves 0/1 Knapsack in $O(C)$ space; Earliest-Finish Greedy and Prim's MST solve interval and spanning-tree optimization; Monotonic Stack, Sliding Window, and Two Heaps run in optimal bounds. |
+| [Section 26](#section-26-system-design-methodology-and-architecture-reviews) | 26 System Design Methodology | Deterministic canary hashing (`Hash(RolloutId:DeviceId) % 100`) guarantees monotonic cohort expansion (`1% -> 10% -> 50%`), paired with Priority Load Shedding (`P0/P1/P2`). |
 
 ---
 
@@ -468,7 +466,7 @@ public sealed class Chapter11
 
 ### Part A: Active Recall Questionnaire
 
-1. How does **Platform-Attested Workload Identity (`OIDC Workload Identity Federation` and `SPIFFE / SPIRE`)** eliminate stored static secrets in microservice fleets, and how do its primitives map across AWS, Azure, and GCP?
+1. How does **Platform-Attested Workload Identity (`OIDC Workload Identity Federation`, `Managed Identities`, and `SPIFFE / SPIRE`)** eliminate stored static secrets in backend fleets, and why does proactive background token refresh (`RefreshOn`) improve resilience?
 2. Contrast **Opaque Reference Tokens** with **Self-Contained Signed `JWT`s (`RFC 7519`)**. What four engineering guardrails must protect hot-path `JWT / JWKS` verification so an Identity Provider (`IdP`) outage does not violate Data Plane **Static Stability** and attackers cannot exploit algorithm confusion or cross-service replay?
 3. What is the **Cross-Service Confused Deputy** vulnerability when microservices share a corporate `IdP`, and how do strict **`aud` (Audience) validation** and **`RFC 8693` Token Exchange (`On-Behalf-Of`)** prevent it?
 4. Compare **`RBAC`**, **`ABAC`**, and **Google Zanzibar's `ReBAC` (`object#relation@subject` tuples)**. Walk through the four-step timeline of the **New Enemy Problem** under eventual consistency.
@@ -550,11 +548,11 @@ public sealed class Chapter13
 3. Write the lazy-refill equation for a **Token Bucket** of capacity $B$ and refill rate $r$ tokens/sec when a request arrives at $t_{\text{now}}$, and explain why distributed Redis rate limiters must execute check-and-decrement inside an **atomic Redis Lua script (`EVALSHA`)** rather than separate client `GET` and `SET` calls.
 4. Why does retrying failed RPCs with **deterministic exponential backoff (`1s, 2s, 4s`)** create synchronized hammer waves after an outage, how does **Full Jitter** break up those waves, and how does a **10% Retry Budget** prevent retry amplification?
 5. Draw the three states of a **Circuit Breaker (`Closed`, `Open`, `Half-Open`)** and state the exact transition condition along every directed edge.
-6. Explain the **Bulkhead Pattern** and **Shuffle Sharding** (including why assigning each tenant a random combination of 4 workers out of 100 isolates noisy-neighbor crashes combinatorially), and explain why a Kubernetes **Liveness Probe** must *never* check downstream database health.
+6. Explain the **Bulkhead Pattern**, **Pool vs Silo isolation**, **Shuffle Sharding** ($\binom{100}{4}$ virtual shards), and **Deficit Round-Robin (`DRR`)** fair queuing, and explain why a Kubernetes **Liveness Probe** must *never* check downstream database health.
 
 ### Part B: Hands-On C# Drill (`Chapter14.cs`)
 
-**The invariant to implement:** Implement `TokenBucketLimiter` (lazy time refill), `SlidingWindowCounterLimiter` (weighted interpolation `(prev * (1 - fraction)) + curr`), and `CircuitBreakerStateMachine` (`Closed -> Open -> Half-Open -> Closed`).
+**The invariant to implement:** Implement `TokenBucketLimiter` (lazy time refill), `SlidingWindowCounterLimiter` (weighted interpolation `(prev * (1 - fraction)) + curr`), `CircuitBreakerStateMachine` (`Closed -> Open -> Half-Open -> Closed`), and `DeficitRoundRobinScheduler<T>` (fair per-tenant `Quantum` scheduling).
 
 **Starter stub:**
 
@@ -578,6 +576,12 @@ public sealed class Chapter14
 
     [TestMethod]
     public void Circuit_breaker_transitions_closed_to_open_to_half_open_and_back_to_closed()
+    {
+        throw new NotImplementedException();
+    }
+
+    [TestMethod]
+    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
     {
         throw new NotImplementedException();
     }
@@ -786,15 +790,15 @@ public sealed class Chapter19
 ### Part A: Active Recall Questionnaire
 
 1. Contrast the **Control Plane** and the **Data Plane** across traffic volume (QPS), latency SLA (`p99`), CAP/PACELC posture, dependency footprint, and target availability (`99.9%` vs `99.999%`). Why is it mathematically impossible for a `99.999%` Data Plane to make synchronous hot-path calls to a `99.9%` Control Plane?
-2. Define **Static Stability** for a Data Plane, and give three examples of "hidden runtime coupling" that violate static stability during a central Control Plane outage.
-3. Walk through the **Zero-Dependency Stamp Data Plane pattern**: how do **Periodic Full Snapshots**, **Incremental Change Queues**, **Stamp-Local Storage**, and **Atomic In-Memory Reference Swaps** allow a newly booted Data Plane pod to hydrate 100% of its policy state even when the Control Plane is completely dead?
-4. In `StampDataPlaneCache.HydrateAndApplyDeltas`, why must the hydration loop check **both** `delta.SequenceVersion <= baselineSnapshot.SnapshotVersion` and `existing.Version >= delta.SequenceVersion` when replaying delta events from the change queue?
-5. What are the four engineering invariants of a **Cell-Based (Deployment Stamp) Architecture**, how does **Shuffle Sharding** ($k = 4$ endpoints out of $N = 100$ workers) reduce co-tenant poison-pill blast radius to $\frac{1}{\binom{100}{4}} \approx 0.0000255\%$, and how do **Progressive Canary Rings** and **Multi-Stage Out-of-Band Kill-Switches (`Discovery`, `Download`, `Pre-Commit`)** protect rollouts across stamps?
-6. State the four Principal governance rules for **Public REST APIs and Multi-Language SDKs**: contract-first OpenAPI versioning, `Idempotency-Key` headers, asynchronous **Long-Running Operations (`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`)**, and opaque continuation-token pagination wrapped in idiomatic language SDKs (`C#, Java, Python, Go, TypeScript`).
+2. Define **Static Stability** for a Data Plane, and give three examples of hidden cold-path coupling that violate static stability during a central Control Plane outage.
+3. How do **Periodic Baseline Snapshots**, **Incremental Change Streams**, **Cell-Local Storage**, and **Atomic In-Memory Reference Swaps** let a newly booted Data Plane pod hydrate 100% of its routing/configuration state even when the Control Plane is completely unreachable?
+4. When replaying incremental change-stream deltas on top of a baseline snapshot, why must the hydration loop check **both** `delta.SequenceVersion <= baselineSnapshot.SnapshotVersion` and `existing.Version >= delta.SequenceVersion`?
+5. What are the four engineering invariants of a **Cell-Based (Deployment Stamp) Architecture**, and how does **Shuffle Sharding** ($k = 4$ endpoints out of $N = 100$ workers) reduce co-tenant poison-pill blast radius to $\frac{1}{\binom{100}{4}} \approx 0.0000255\%$?
+6. Why must **Progressive Deployment Rings** enforce both minimum bake time and minimum traffic volume alongside SLO health gates, and why should slow Control Plane operations return **`HTTP 202 Accepted` + `Operation-Location` + `Retry-After`** paired with **`Idempotency-Key`**?
 
 ### Part B: Hands-On C# Drill (`Chapter20.cs`)
 
-**The invariant to implement:** Implement `StampDataPlaneCache.HydrateAndApplyDeltas` (reconciling baseline snapshots with out-of-order and overlapping incremental change-queue events via monotonic version guards) and `ShuffleShardAllocator` (computing $\binom{N}{k}$ virtual shard combinations and assigning deterministic disjoint endpoint subsets per tenant).
+**The invariant to implement:** Implement `CellLocalStateCache.HydrateAndApplyDeltas` (reconciling baseline snapshots with out-of-order and overlapping incremental change-stream events via monotonic version guards) and `ShuffleShardAllocator` (computing $\binom{N}{k}$ virtual shard combinations and assigning deterministic disjoint endpoint subsets per tenant).
 
 **Starter stub:**
 
@@ -805,7 +809,7 @@ namespace PrincipalEngineerDrills;
 public sealed class Chapter20
 {
     [TestMethod]
-    public void Zero_dependency_stamp_cache_hydrates_snapshot_and_reconciles_overlapping_change_queue_deltas_monotonically()
+    public void Cell_local_state_cache_hydrates_snapshot_and_reconciles_overlapping_change_stream_deltas_monotonically()
     {
         throw new NotImplementedException();
     }
@@ -817,59 +821,21 @@ public sealed class Chapter20
     }
 }
 ```
+
 ---
 
-## Section 21: Multi-Tenant Isolation and Noisy-Neighbor Economics
+## Section 21: Observability, Distributed Tracing, and SLO Engineering
 
 ### Part A: Active Recall Questionnaire
 
-1. Compare the four tiers of the **Multi-Tenancy Isolation Spectrum**: **Shared Pool (`TenantId` column)**, **Pod/Stamp-Partitioned**, **Provider-Hosted Silo**, and **Customer-Hosted Compute & Storage (`BYOA / Managed Resource Group`)**.
-2. Explain how the **Customer-Hosted (`BYOA / Managed Resource Group`)** model solves data sovereignty, noisy-neighbor isolation, and direct COGS cost attribution simultaneously.
-3. How does a centralized SaaS Control Plane safely provision and operate containers and databases inside thousands of customer accounts using **Scoped Delegated Identities (`OIDC / Managed Identity`)** and **Asynchronous Provisioning Sagas (`HTTP 202`)** without storing long-lived customer credentials?
-4. Explain the physics of **Multi-Tenant Fan-Out Amplification**: why does ingesting a `20 MB` telemetry blob spanning **200 distinct tenants** and flushing per tenant per blob collapse throughput by 85–90% compared to a single-tenant blob?
-5. How do **Claim-Check byte-range splitting**, **in-memory tenant batch coalescing**, and **`ArrayPool<byte>` buffer pooling** work together to eliminate small-file flush amplification, and what Kafka offset-commit rule prevents data loss while batches are buffered in RAM?
-6. How do **Stratified Tenant-Tier Worker Pools**, **per-tenant Token Buckets**, and **Deficit Round-Robin (`DRR`) Fair Queuing** prevent a Pareto Mega-Tenant (`60%` of traffic) from starving small and medium tenants?
+1. Explain the **High-Cardinality Metrics Trap**: why does adding `tenant_id` or `user_id` to a Time-Series Database (`TSDB`) counter label crash the monitoring cluster ($\prod |L_i|$), and why do high-cardinality attributes belong in **Columnar Wide Structured Events** instead?
+2. Why is averaging per-pod `p99` latency gauges across 50 pods mathematically invalid under skewed traffic, and what data structures fix it?
+3. Write out the components of a **`W3C TraceContext` (`traceparent`)** header, and explain why asynchronous queue or batch consumers must use OpenTelemetry **`Span Links`** rather than modeling delayed batch execution as a synchronous `ChildOf` span.
+4. Contrast **Head-Based Trace Sampling** with **Tail-Based Trace Sampling**. Why must a Tail-Based Sampling pipeline route spans by **`Hash(TraceId)`** onto a stateful collector ring, and why does its export path still need a rate limiter?
+5. Define **SLI**, **SLO**, **Error Budget**, and **SLA**, and explain why the internal SLO must always be tighter than the external contractual SLA.
+6. Define **Error-Budget Burn Rate ($B = \frac{\text{ErrorRatio}}{1 - \text{SLO}}$)**, and explain why Google SRE's **Multi-Window Burn-Rate Alerting** requires *both* a long window (`1h`) and a short confirmation window (`5m`) to exceed the burn threshold simultaneously.
 
 ### Part B: Hands-On C# Drill (`Chapter21.cs`)
-
-**The invariant to implement:** Implement `TenantBatchCoalescer` (buffering small per-tenant payloads across multiple mixed input blobs until a byte threshold or max-age SLA is reached, eliminating per-blob fan-out flush amplification) and `DeficitRoundRobinScheduler<T>` (serving active tenant queues by per-round `Quantum` credits so a noisy mega-tenant cannot starve a quiet tenant).
-
-**Starter stub:**
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter21
-{
-    [TestMethod]
-    public void Tenant_batch_coalescer_eliminates_per_blob_fanout_flush_amplification()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Deficit_round_robin_scheduler_prevents_noisy_mega_tenant_from_starving_small_tenant()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
-
----
-
-## Section 22: Observability, Distributed Tracing, and SLO Engineering
-
-### Part A: Active Recall Questionnaire
-
-1. Explain the **High-Cardinality Metrics Trap**: why does adding `tenant_id` or `device_id` to a Time-Series Database (`TSDB`) counter label crash the monitoring cluster ($\prod |L_i|$), why is averaging per-pod `p99` gauges mathematically invalid, and why do high-cardinality attributes belong in **Columnar Wide Structured Events** instead?
-2. Write out the components of a **`W3C TraceContext` (`traceparent`)** header, and explain why asynchronous Kafka / batch-coalescing consumers must use OpenTelemetry **`Span Links`** rather than modeling delayed batch execution as a synchronous `ChildOf` span.
-3. Contrast **Head-Based Trace Sampling** with **Tail-Based Trace Sampling**. Why must a Tail-Based Sampling pipeline route spans by **`Hash(TraceId)`** onto a stateful collector ring, and why does its export path still need a per-signature Token Bucket?
-4. Define **SLI**, **SLO**, **Error Budget**, and **SLA**, and explain why the internal SLO must always be tighter than the external contractual SLA.
-5. Define **Error-Budget Burn Rate ($B = \frac{\text{ErrorRatio}}{1 - \text{SLO}}$)**. For a `99.9%` 30-day SLO, what error rate corresponds to $B = 1.0\times$ versus $B = 14.4\times$, and how fast does $B = 14.4\times$ exhaust the monthly budget?
-6. Why does Google SRE's **Multi-Window Burn-Rate Alerting** require *both* a long window (`1h`) and a short confirmation window (`5m`) to exceed the burn threshold simultaneously rather than alerting on either window alone?
-
-### Part B: Hands-On C# Drill (`Chapter22.cs`)
 
 **The invariant to implement:** Implement `TailBasedTraceSampler` (deterministic collector routing by `TraceId` hash, retaining `100%` of traces with any error or `DurationMs >= threshold` while sampling healthy traces deterministically) and `SloBurnRateEvaluator.EvaluateMultiWindowPage` (firing pages iff both long and short windows meet or exceed the target error-budget burn rate).
 
@@ -879,7 +845,7 @@ public sealed class Chapter21
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter22
+public sealed class Chapter21
 {
     [TestMethod]
     public void Tail_based_trace_sampler_routes_same_trace_to_same_collector_and_retains_all_errors_and_outliers()
@@ -897,18 +863,18 @@ public sealed class Chapter22
 
 ---
 
-## Section 23: Production AI and Agentic Engineering Systems
+## Section 22: Production AI and Agentic Systems
 
 ### Part A: Active Recall Questionnaire
 
-1. Compare a traditional deterministic microservice RPC with an **LLM / Agentic Reasoning Step** across determinism, latency/cost, context capacity, failure modes, and blast radius of side effects. What deterministic systems guardrails must wrap every production LLM component?
-2. Explain the architecture of the **Model Context Protocol (`MCP`)**: how do **MCP Hosts**, **MCP Clients**, and **MCP Servers** communicate over `stdio` or `HTTP/SSE`, and what are the distinct roles of the three MCP primitives (**Resources**, **Tools**, and **Prompts**)?
-3. State the four Principal engineering rules for designing **hallucination-resistant, secure MCP Tools** (bounded/typed parameters vs raw unbounded query strings, self-correcting validation error messages, output token truncation/pagination ceilings, and strict Read-Only vs Mutating credential separation).
-4. Why does naive fixed-token chunking of human wikis fail during automated incident investigation, and what four structural invariants turn human Troubleshooting Guides (`TSGs`) into **Agent-Ready Structured Knowledge Bases**?
-5. Why does **Dense Vector Embedding Search** alone struggle on exact hexadecimal error codes (`0x80072EE2`) and symbol names, why does **Lexical Search (`BM25`)** alone struggle on conceptual paraphrases, and how does **Reciprocal Rank Fusion (`RRF`, $\sum \frac{1}{k + \text{rank}_m(d)}$ with $k = 60$)** combine Lexical, Semantic, and Code Graph retrieval without score-calibration fragility?
-6. What are the four deterministic engineering primitives of a **Specification-Driven Multi-Agent Workflow** that allow multiple autonomous coding/review agents to collaborate on a repository without working-tree collisions or context amnesia?
+1. Compare a traditional deterministic microservice RPC with an **LLM inference call** across determinism, latency (`TTFT` vs streaming), rate-limiting units (`TPM` vs `RPS`), context limits, and evaluation (`evals`), and explain how **Prompt-Prefix (`KV-Cache`) Caching** dictates prompt ordering.
+2. When should you choose **Long-Context Prompting**, **RAG**, or **Fine-Tuning**? Why does filtering ACLs *after* fetching global `top-K` vector hits break restricted users?
+3. Why does **Dense Vector Search (`ANN / HNSW`)** miss exact part numbers and error codes while **Lexical Search (`BM25`)** misses semantic paraphrases, and how do **Reciprocal Rank Fusion (`RRF`, $\sum \frac{1}{k + \text{rank}_m(d)}$)** and **Cross-Encoder Reranking** combine them?
+4. Explain what the **Model Context Protocol (`MCP`)** standardizes (`Resources`, `Tools`, `Prompts`), and state the three tool-design rules that keep LLM tool calls reliable within bounded context windows.
+5. What is **Indirect Prompt Injection**, why can't system-prompt wording alone stop it, and what three deterministic security controls (`OBO` caller identity, Read-Only vs Mutating isolation, and Human-in-the-Loop gates) contain its blast radius?
+6. When should you prefer a **Deterministic Workflow** over an open-ended **Autonomous Agent Loop (`ReAct`)**, when does delegating to **Sub-Agents** genuinely help (context isolation), and what runtime guardrails keep long-running agents safe?
 
-### Part B: Hands-On C# Drill (`Chapter23.cs`)
+### Part B: Hands-On C# Drill (`Chapter22.cs`)
 
 **The invariant to implement:** Implement `McpToolSchemaGatekeeper.ValidateToolCall` (blocking mutating tools for read-only agents, rejecting hallucinated parameter names, and enforcing `MinIntValue / MaxIntValue` bounds with self-correcting error messages) and `HybridRrfRetriever.FuseRankedLists` (computing Reciprocal Rank Fusion $\sum \frac{1}{k + \text{rank}_m(d)}$ across lexical and semantic rankings).
 
@@ -918,7 +884,7 @@ public sealed class Chapter22
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter23
+public sealed class Chapter22
 {
     [TestMethod]
     public void Mcp_tool_schema_gatekeeper_rejects_mutating_calls_from_readonly_agents_and_catches_hallucinated_args()
@@ -933,9 +899,10 @@ public sealed class Chapter23
     }
 }
 ```
+
 ---
 
-## Section 24: Trees, Tries, and Spatial Indexing
+## Section 23: Trees, Tries, and Spatial Indexing
 
 ### Part A: Active Recall Questionnaire
 
@@ -946,7 +913,7 @@ public sealed class Chapter23
 5. Why does a standard 1D composite B+Tree index on `(Latitude, Longitude)` perform poorly on 2D bounding-box queries, and how does a **Point Quad-Tree** recursively subdivide 2D space (`NW, NE, SW, SE`) and prune non-intersecting subtrees during `QueryRange`?
 6. Explain how a **Geohash** interleaves latitude and longitude bits into a 1D string prefix so any B+Tree or LSM-Tree can execute 2D spatial proximity queries, and why you must query **all 9 neighbor cells** to avoid boundary blind spots.
 
-### Part B: Hands-On C# Drill (`Chapter24.cs`)
+### Part B: Hands-On C# Drill (`Chapter23.cs`)
 
 **The invariant to implement:** Implement `AvlTree` (with `LL, RR, LR, RL` rebalancing rotations, `IsValidBst()`, and `FindInorderSuccessor()`), `BinaryTreeAlgorithms.TraverseInOrderIterative`, `SkipList` (multi-level forward pointer search and insertion), `PrefixTrie` (supporting sorted `GetWordsWithPrefix` autocomplete and `LongestPrefixMatch`), and `QuadTree` (recursive 4-quadrant subdivision and bounding-box `QueryRange`).
 
@@ -956,7 +923,7 @@ public sealed class Chapter23
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter24
+public sealed class Chapter23
 {
     [TestMethod]
     public void Avl_tree_maintains_logarithmic_height_on_sorted_insertions_and_finds_inorder_successor()
@@ -985,7 +952,7 @@ public sealed class Chapter24
 ```
 ---
 
-## Section 25: Hash Tables, Heaps, and Graphs
+## Section 24: Hash Tables, Heaps, and Graphs
 
 ### Part A: Active Recall Questionnaire
 
@@ -996,7 +963,7 @@ public sealed class Chapter24
 5. Compare **Insertion Sort**, **Merge Sort**, and **QuickSort** (including how production standard libraries combine QuickSort, HeapSort, and InsertionSort into **IntroSort**), and explain how **External $K$-Way Merge Sort** sorts a `10 TB` file using only `4 GB` of RAM.
 6. Compare **3-Color DFS Cycle Detection** and **Kahn's In-Degree BFS Queue Algorithm** for **Topological Sort** on a Directed Graph (`DAG`), and state when to use **BFS**, **Dijkstra** (with lazy deletion in `.NET PriorityQueue`), **A\***, **Bellman-Ford**, and **Union-Find (`Disjoint Set`)**.
 
-### Part B: Hands-On C# Drill (`Chapter25.cs`)
+### Part B: Hands-On C# Drill (`Chapter24.cs`)
 
 **The invariant to implement:** Implement `RobinHoodTable` (open addressing with `Tombstone` deletion and PSL swapping), `BinaryMinHeap.HeapifyInPlace` ($O(N)$ bottom-up `SiftDown`), `SortingAlgorithms` (`InsertionSort`, `MergeSort`, `QuickSort`), `PrefixSumSubarray.HasSubarrayWithSum`, `CircularRingBuffer<T>`, `GraphAlgorithms` (`TopologicalSortKahn`, `DijkstraShortestPaths`), and `DisjointSet`.
 
@@ -1006,7 +973,7 @@ public sealed class Chapter24
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter25
+public sealed class Chapter24
 {
     [TestMethod]
     public void Robin_hood_hash_table_preserves_lookup_across_tombstone_deletions()
@@ -1041,7 +1008,7 @@ public sealed class Chapter25
 ```
 ---
 
-## Section 26: Dynamic Programming, Greedy Algorithms, and Coding Patterns
+## Section 25: Dynamic Programming, Greedy Algorithms, and Coding Patterns
 
 ### Part A: Active Recall Questionnaire
 
@@ -1052,7 +1019,7 @@ public sealed class Chapter25
 5. Explain how the **Two Heaps (`Max-Heap + Min-Heap`)** pattern maintains the running **Median of a Number Stream** in $O(\log N)$ per insert and $O(1)$ per query, and how the **$K$-Way Merge** pattern merges $K$ sorted streams in $O(N \log K)$.
 6. Explain why a **Monotonic Decreasing Stack** finds the **Next Greater Element** for all $N$ elements of an array in **$O(N)$ amortized time** despite having a `while` loop nested inside a `for` loop, and explain **Modified Binary Search on the Answer Space**.
 
-### Part B: Hands-On C# Drill (`Chapter26.cs`)
+### Part B: Hands-On C# Drill (`Chapter25.cs`)
 
 **The invariant to implement:** Implement `SolveZeroOneKnapsack` (1D backward tabulation), `MaxNonOverlappingIntervals` (Earliest-Finish Greedy), `MergeOverlappingIntervals`, `PrimMinimumSpanningTreeWeight` (Min-Heap of crossing edges), `NextGreaterElements` (Monotonic Stack), `LongestSubstringWithAtMostKDistinct` (Sliding Window), and `StreamingMedianTracker` (Two Heaps).
 
@@ -1062,7 +1029,7 @@ public sealed class Chapter25
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter26
+public sealed class Chapter25
 {
     [TestMethod]
     public void One_dimensional_zero_one_knapsack_maximizes_profit_and_greedy_fails_on_indivisible_items()
@@ -1085,7 +1052,7 @@ public sealed class Chapter26
 ```
 ---
 
-## Section 27: System Design Methodology and Architecture Reviews
+## Section 26: System Design Methodology and Architecture Reviews
 
 ### Part A: Active Recall Questionnaire
 
@@ -1093,10 +1060,10 @@ public sealed class Chapter26
 2. Distinguish a **Depth-Oriented System Design** from a **Breadth-Oriented System Design**, giving two concrete examples of each and explaining how your time allocation shifts between Phase 4 and Phase 5.
 3. During Phase 5 (**Three-Tier Deep Dive**), what specific questions must you answer for the **Application Tier**, the **Cache Tier**, and the **Storage Tier**?
 4. In the worked **Atlas** design, explain why assigning devices to phased canary cohorts via deterministic hashing (`Hash(RolloutId + ":" + DeviceId) % 100 < targetPercent`) is superior to inserting 500 million assignment rows into a database table.
-5. Trace end-to-end how Atlas handles a **200 MB firmware upload and rollout to 50M European devices** while enforcing **GDPR data residency (`Privacy Mapping Tables`)**, avoiding control-plane binary bottlenecks (`Valet Key + Claim Check`), hydrating **Zero-Dependency Stamp Caches**, and preventing split-brain rollout progression (`etcd Lease + Fencing Token`).
+5. Trace end-to-end how Atlas handles a **200 MB firmware upload and rollout to 50M European devices** while enforcing **GDPR data residency (`Privacy Mapping Tables`)**, avoiding control-plane binary bottlenecks (`Valet Key + Claim Check`), hydrating **Cell-Local Snapshots + Change Streams**, and preventing split-brain rollout progression (`etcd Lease + Fencing Token`).
 6. How does Atlas survive a simultaneous reconnect storm of 10 million devices after a regional cellular outage without suffering a **metastable retry storm** or dropping `P0` rollback commands?
 
-### Part B: Hands-On C# Drill (`Chapter27.cs`)
+### Part B: Hands-On C# Drill (`Chapter26.cs`)
 
 **The invariant to implement:** Implement `AtlasRolloutPlane.IsDeviceInCanaryBucket` (proving deterministic hashing `% 100` is strictly monotonic as `targetPercent` expands from `1% -> 10% -> 50%`) and `ShouldAdmitRequest` (enforcing priority load shedding across `P0`, `P1`, and `P2` tiers as host utilization climbs).
 
@@ -1106,7 +1073,7 @@ public sealed class Chapter26
 namespace PrincipalEngineerDrills;
 
 [TestClass]
-public sealed class Chapter27
+public sealed class Chapter26
 {
     [TestMethod]
     public void Atlas_canary_cohort_hasher_is_monotonic_as_rollout_phase_expands()
@@ -1116,44 +1083,6 @@ public sealed class Chapter27
 
     [TestMethod]
     public void Priority_load_shedder_preserves_p0_rollback_traffic_when_host_utilization_is_critical()
-    {
-        throw new NotImplementedException();
-    }
-}
-```
----
-
-## Section 28: Principal Leadership and Behavioral Execution
-
-### Part A: Active Recall Questionnaire
-
-1. Outline the four parts of the **60-Second Reverse-Chronological Career Pitch ("Tell me about yourself")** and explain why walking *backward* from your most recent Principal scope beats walking forward from university.
-2. State the **Principal STAR Framework (`Situation`, `Task`, `Action`, `Result + Reflection`)**, including the **3-Pillar breakdown of the `Action` section** and how to use `"I"` vs `"we"` accurately without undercutting your leadership or taking false credit.
-3. Using **Case Study 1 (`Local Applicability Expression Engine`)** and **Case Study 6 (`Zero-Dependency Stamp Data Plane & Customer-Hosted MRG`)**, explain the architectural rule governing **Control Plane / Tier-2 vs Data Plane / Tier-1 dependencies** and how to resolve cross-organizational priority deadlocks.
-4. Using **Case Study 2 (`Pragmatic Descoping of Automatic File Encryption`)** and **Case Study 4 (`Service Convergence Cancellation`)**, explain how a Principal engineer uses customer evidence and ROI/risk analysis to push back on speculative scope and halt low-ROI migrations.
-5. Using **Case Study 3 (`EU GDPR Privacy Mapping Tables`)**, **Case Study 5 (`Deployment Journal & ML Experimentation Grammar`)**, **Case Study 7 (`78x Telemetry Pipeline & 87% Multi-Tenant Fan-Out Analysis`)**, and **Case Study 8 (`1.4B-Device Driver Ranking & < 5s Emergency Kill-Switch`)**, explain how to turn regulatory, performance, or scale bottlenecks into durable architectural patterns.
-6. State the **60-Second Direct-Then-Evidence Rule** for answering **Philosophical Questions**, the five rules of **Reverse Interviewing**, and the **Bold Closing Question** to ask at the end of an interview loop.
-
-### Part B: Hands-On C# Drill (`Chapter28.cs`)
-
-**The invariant to implement:** Implement `PrincipalArchitectureGovernance.IsValidDependency` (forbidding any Tier-$N$ service from taking a synchronous hot-path dependency on a lower-SLA Tier-$M$ service where $M > N$) and `ShouldProceedWithConvergence` (rejecting platform convergence proposals whose Tier-1 regression risk exceeds threshold or whose payback period exceeds the strategic horizon).
-
-**Starter stub:**
-
-```csharp
-namespace PrincipalEngineerDrills;
-
-[TestClass]
-public sealed class Chapter28
-{
-    [TestMethod]
-    public void Tier_dependency_validator_rejects_synchronous_hot_path_calls_to_lower_tier_services()
-    {
-        throw new NotImplementedException();
-    }
-
-    [TestMethod]
-    public void Convergence_roi_evaluator_recommends_cancelling_migration_when_payback_exceeds_horizon()
     {
         throw new NotImplementedException();
     }
